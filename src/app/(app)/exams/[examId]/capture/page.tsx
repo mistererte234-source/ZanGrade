@@ -1,0 +1,434 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import {
+  ArrowLeft,
+  Camera,
+  Upload,
+  RotateCw,
+  CheckCircle2,
+  Loader2,
+  ArrowRight,
+  AlertTriangle,
+  Plus,
+  Trash2,
+  Layers,
+} from 'lucide-react';
+import { preprocessAnswerFile, type PreprocessedImage } from '@/lib/image-preprocess';
+import type { Exam, Submission } from '@/types/zangrade';
+
+interface CapturedPage {
+  id: string;
+  rawFile: File;
+  rotation: 0 | 90 | 180 | 270;
+  processed: PreprocessedImage;
+}
+
+/**
+ * PRD §12, §44 & §45 — Quick Capture Mode (Mobile-first + Multi-Page):
+ * PHOTO (1 or more pages) -> ANALYZE -> GRADE -> SAVE -> NEXT
+ */
+export default function QuickCapturePage() {
+  const params = useParams<{ examId: string }>();
+  const examId = params.examId;
+
+  const [exam, setExam] = useState<Exam | null>(null);
+  const [pages, setPages] = useState<CapturedPage[]>([]);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [studentHint, setStudentHint] = useState('');
+  const [processingFile, setProcessingFile] = useState(false);
+  const [grading, setGrading] = useState(false);
+  const [lastResult, setLastResult] = useState<Submission | null>(null);
+  const [sessionCount, setSessionCount] = useState(0);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    fetch(`/api/exams/${examId}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.exam) setExam(data.exam);
+      });
+  }, [examId]);
+
+  async function handleAddFiles(fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return;
+    setError('');
+    setLastResult(null);
+    setProcessingFile(true);
+    try {
+      const files = Array.from(fileList);
+      const added: CapturedPage[] = [];
+      for (const file of files) {
+        const processed = await preprocessAnswerFile(file, 0);
+        added.push({
+          id: `pg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          rawFile: file,
+          rotation: 0,
+          processed,
+        });
+      }
+      setPages((prev) => {
+        const next = [...prev, ...added];
+        setActiveIdx(next.length - 1);
+        return next;
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memproses foto.');
+    } finally {
+      setProcessingFile(false);
+    }
+  }
+
+  async function handleRotateActive() {
+    const current = pages[activeIdx];
+    if (!current) return;
+    setProcessingFile(true);
+    try {
+      const nextRot = (((current.rotation + 90) % 360) as 0 | 90 | 180 | 270);
+      const processed = await preprocessAnswerFile(current.rawFile, nextRot);
+      setPages((prev) =>
+        prev.map((p, i) =>
+          i === activeIdx ? { ...p, rotation: nextRot, processed } : p
+        )
+      );
+    } finally {
+      setProcessingFile(false);
+    }
+  }
+
+  function handleRemovePage(idx: number) {
+    setPages((prev) => {
+      const next = prev.filter((_, i) => i !== idx);
+      setActiveIdx((cur) => Math.max(0, Math.min(cur, next.length - 1)));
+      return next;
+    });
+  }
+
+  async function handleGradeAndSave() {
+    if (pages.length === 0) return;
+    setGrading(true);
+    setError('');
+    try {
+      const res = await fetch(`/api/exams/${examId}/submissions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentNameHint: studentHint.trim() || undefined,
+          pages: pages.map((p) => ({
+            originalBase64: p.processed.originalBase64,
+            enhancedBase64: p.processed.enhancedBase64,
+            mimeType: p.processed.mimeType,
+            filename: p.processed.filename,
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      setLastResult(data.submission);
+      setSessionCount((c) => c + 1);
+      setPages([]);
+      setActiveIdx(0);
+      setStudentHint('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menganalisis foto.');
+    } finally {
+      setGrading(false);
+    }
+  }
+
+  const activePage = pages[activeIdx];
+
+  return (
+    <div className="max-w-xl mx-auto space-y-5">
+      <div className="flex items-center justify-between">
+        <Link
+          href={`/exams/${examId}`}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" /> Selesai & Lihat Rekap
+        </Link>
+        <span className="px-2.5 py-1 rounded-full bg-slate-900 text-white text-[11px] font-medium">
+          Sesi ini: {sessionCount} mahasiswa
+        </span>
+      </div>
+
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight text-slate-900">
+          Quick Capture Mode
+        </h1>
+        <p className="text-xs text-slate-500 mt-0.5">
+          {exam ? `${exam.examName} (${exam.className})` : 'Memuat ujian...'} — Mendukung 1 atau multi-halaman (Hal 1, 2, 3+) per mahasiswa.
+        </p>
+      </div>
+
+      {error && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700">
+          {error}
+        </div>
+      )}
+
+      {/* Last Graded Instant Card */}
+      {lastResult && pages.length === 0 && (
+        <div className="card-minimal p-5 border-emerald-200 bg-emerald-50/40 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                <CheckCircle2 className="w-4 h-4" /> Tersimpan ({lastResult.pages.length} halaman)
+              </div>
+              <h2 className="text-lg font-semibold text-slate-900 mt-1">
+                {lastResult.student.name}
+              </h2>
+              <p className="text-xs text-slate-500 font-mono">
+                {lastResult.student.studentId || 'NIM tidak terdeteksi'} • Confidence{' '}
+                {Math.round(lastResult.aiConfidence * 100)}%
+              </p>
+            </div>
+            <div className="text-right">
+              <span className="text-3xl font-bold text-slate-900 font-mono">
+                {lastResult.gradingResult?.finalScore}
+              </span>
+              <span className="block text-[11px] text-slate-500">/ {exam?.maxScore ?? 100}</span>
+            </div>
+          </div>
+
+          <p className="text-xs text-slate-700 leading-relaxed bg-white/80 rounded-xl p-3 border border-slate-200/70">
+            {lastResult.gradingResult?.reason}
+          </p>
+
+          {lastResult.status === 'review' && (
+            <div className="flex items-center gap-1.5 text-xs text-amber-700">
+              <AlertTriangle className="w-3.5 h-3.5" /> Ditandai untuk review dosen.
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <Link
+              href={`/exams/${examId}/students/${lastResult.id}`}
+              className="text-xs font-medium text-slate-700 hover:text-slate-950 underline"
+            >
+              Lihat detail / Override
+            </Link>
+            <div className="flex items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />
+                Upload File
+                <input
+                  type="file"
+                  multiple
+                  accept="image/*,application/pdf,.heic"
+                  onChange={(e) => {
+                    handleAddFiles(e.target.files);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-medium cursor-pointer">
+                <Camera className="w-3.5 h-3.5" />
+                Potret Berikutnya
+                <ArrowRight className="w-3.5 h-3.5" />
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(e) => {
+                    handleAddFiles(e.target.files);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Initial Trigger vs Multi-Page Staging */}
+      {pages.length === 0 ? (
+        <div className="card-minimal p-8 flex flex-col items-center justify-center gap-5 text-center">
+          <div className="w-16 h-16 rounded-3xl bg-slate-900 text-white flex items-center justify-center shadow-sm">
+            {processingFile ? (
+              <Loader2 className="w-7 h-7 animate-spin" />
+            ) : (
+              <Camera className="w-7 h-7" />
+            )}
+          </div>
+          <div>
+            <p className="text-base font-semibold text-slate-900">
+              Potret atau Upload Lembar Jawaban
+            </p>
+            <p className="text-xs text-slate-500 mt-1">
+              Jika mahasiswa menjawab di 2+ halaman, potret Halaman 1 dulu lalu klik <strong>+ Tambah Halaman</strong> (atau pilih beberapa file sekaligus).
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full">
+            <label className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium cursor-pointer">
+              <Camera className="w-4 h-4" />
+              Potret Kamera HP
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={(e) => {
+                  handleAddFiles(e.target.files);
+                  e.target.value = '';
+                }}
+                className="hidden"
+              />
+            </label>
+            <label className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-medium cursor-pointer">
+              <Upload className="w-4 h-4" />
+              Pilih File / Galeri (Multi)
+              <input
+                type="file"
+                multiple
+                accept="image/*,application/pdf,.heic"
+                onChange={(e) => {
+                  handleAddFiles(e.target.files);
+                  e.target.value = '';
+                }}
+                className="hidden"
+              />
+            </label>
+          </div>
+        </div>
+      ) : (
+        <div className="card-minimal p-4 space-y-4">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-800 inline-flex items-center gap-1.5">
+              <Layers className="w-4 h-4 text-slate-500" />
+              Halaman {activeIdx + 1} dari {pages.length} (1 Mahasiswa)
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={processingFile}
+                onClick={handleRotateActive}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 cursor-pointer"
+              >
+                <RotateCw className="w-3.5 h-3.5" /> Putar 90°
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRemovePage(activeIdx)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Active Page Preview */}
+          {activePage && (
+            <div className="rounded-xl overflow-hidden border border-slate-200 bg-slate-100 max-h-[380px] flex items-center justify-center">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={activePage.processed.previewUrl}
+                alt={`Preview halaman ${activeIdx + 1}`}
+                className="max-h-[380px] w-auto object-contain"
+              />
+            </div>
+          )}
+
+          {/* Multi-Page Strip + Add Page Buttons */}
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              {pages.map((p, idx) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setActiveIdx(idx)}
+                  className={`relative shrink-0 w-16 h-20 rounded-lg overflow-hidden border-2 transition-all cursor-pointer ${
+                    idx === activeIdx
+                      ? 'border-slate-900 ring-2 ring-slate-900/15'
+                      : 'border-slate-200 opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={p.processed.previewUrl}
+                    alt={`Hal ${idx + 1}`}
+                    className="w-full h-full object-cover"
+                  />
+                  <span className="absolute bottom-0 inset-x-0 bg-slate-900/80 text-white text-[10px] font-medium text-center py-0.5">
+                    Hal {idx + 1}
+                  </span>
+                </button>
+              ))}
+
+              {/* Add another page via Camera */}
+              <label className="shrink-0 w-20 h-20 rounded-lg border-2 border-dashed border-slate-300 hover:border-slate-900 flex flex-col items-center justify-center gap-1 text-[10px] font-medium text-slate-600 cursor-pointer bg-slate-50/70">
+                <Plus className="w-4 h-4" />
+                <span>Potret Hal {pages.length + 1}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(e) => {
+                    handleAddFiles(e.target.files);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+              </label>
+
+              {/* Add another page via File */}
+              <label className="shrink-0 w-20 h-20 rounded-lg border-2 border-dashed border-slate-300 hover:border-slate-900 flex flex-col items-center justify-center gap-1 text-[10px] font-medium text-slate-600 cursor-pointer bg-slate-50/70">
+                <Upload className="w-3.5 h-3.5" />
+                <span>File Hal {pages.length + 1}</span>
+                <input
+                  type="file"
+                  multiple
+                  accept="image/*,application/pdf,.heic"
+                  onChange={(e) => {
+                    handleAddFiles(e.target.files);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            <input
+              type="text"
+              value={studentHint}
+              onChange={(e) => setStudentHint(e.target.value)}
+              placeholder="Opsional: Nama mahasiswa (kosongkan agar AI baca otomatis dari foto)"
+              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:border-slate-900 focus:outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              disabled={grading}
+              onClick={() => {
+                setPages([]);
+                setActiveIdx(0);
+              }}
+              className="py-2.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Ulangi
+            </button>
+            <button
+              type="button"
+              disabled={grading || processingFile}
+              onClick={handleGradeAndSave}
+              className="py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {grading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" /> Menilai {pages.length} Hal...
+                </>
+              ) : (
+                <>Nilai & Simpan ({pages.length} Hal)</>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
