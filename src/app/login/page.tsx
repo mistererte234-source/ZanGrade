@@ -48,13 +48,13 @@ export default function LoginPage() {
     <div className="min-h-screen flex flex-col bg-[#FAFAFA]">
       <div className="flex-1 flex items-center justify-center p-4 sm:p-6">
         <div className="w-full max-w-md space-y-6">
-          <div className="text-center space-y-2">
-            <div className="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center font-bold text-xl mx-auto shadow-sm">
-              Z
-            </div>
-            <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-              ZanGrade
-            </h1>
+          <div className="text-center space-y-2.5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/logo.png"
+              alt="ZanGrade"
+              className="h-11 w-auto object-contain mx-auto"
+            />
             <p className="text-sm text-slate-500">
               AI Academic Grading Assistant untuk lembar jawaban tulisan tangan.
             </p>

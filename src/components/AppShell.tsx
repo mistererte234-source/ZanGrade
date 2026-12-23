@@ -74,16 +74,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Desktop Sidebar (PRD §43) */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 border-r border-slate-200/80 bg-white/90 backdrop-blur-xl z-30">
         <div className="px-5 h-16 flex items-center justify-between border-b border-slate-100">
-          <Link href="/dashboard" className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-sm tracking-tight shadow-xs">
-              Z
-            </div>
-            <div>
-              <span className="font-semibold text-[15px] tracking-tight text-slate-900 block leading-none">
-                ZanGrade
-              </span>
-              <span className="text-[11px] text-slate-400">Academic AI Grader</span>
-            </div>
+          <Link href="/dashboard" className="flex items-center">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/logo.png"
+              alt="ZanGrade"
+              className="h-8 w-auto object-contain"
+            />
           </Link>
         </div>
 
@@ -142,13 +139,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Mobile Top Header */}
       <header className="lg:hidden sticky top-0 z-30 glass-surface border-b border-slate-200/80 px-4 h-14 flex items-center justify-between">
-        <Link href="/dashboard" className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-xs shadow-xs">
-            Z
-          </div>
-          <span className="font-semibold text-[15px] tracking-tight text-slate-900">
-            ZanGrade
-          </span>
+        <Link href="/dashboard" className="flex items-center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/logo.png"
+            alt="ZanGrade"
+            className="h-7 w-auto object-contain"
+          />
         </Link>
         <div className="flex items-center gap-2">
           {pathname !== '/exams/new' && (
