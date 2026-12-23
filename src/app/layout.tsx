@@ -27,9 +27,9 @@ export const metadata: Metadata = {
     locale: 'id_ID',
     url: 'https://zangrade.zandev.id',
     siteName: 'ZanGrade',
-    title: 'ZanGrade — AI Academic Grading Assistant',
+    title: 'ZanGrade — AI Grader',
     description:
-      'Koreksi lembar jawaban tulisan tangan mahasiswa berbasis rubrik objektif, section-aware, evidence-based, & one-click Export Excel.',
+      'Koreksi ujian tulisan tangan otomatis berbasis rubrik, section-aware & Export Excel.',
     images: [
       {
         url: '/og-share.png',
@@ -41,9 +41,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: 'summary',
-    title: 'ZanGrade — AI Academic Grading Assistant',
+    title: 'ZanGrade — AI Grader',
     description:
-      'Koreksi lembar jawaban tulisan tangan mahasiswa berbasis rubrik objektif & Export Excel.',
+      'Koreksi ujian tulisan tangan otomatis berbasis rubrik, section-aware & Export Excel.',
     images: ['/og-share.png'],
   },
   appleWebApp: {
