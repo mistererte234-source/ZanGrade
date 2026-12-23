@@ -6,7 +6,13 @@ import type { AIProviderType } from '@/types/zangrade';
 
 const MODEL_PRESETS: Record<AIProviderType, string[]> = {
   mock: ['zangrade-mock-vision-v1'],
-  gemini: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+  gemini: [
+    'gemini-3.8-flash',
+    'gemini-3.7-flash',
+    'gemini-3.6-flash',
+    'gemini-3.5-flash',
+    'gemini-3.1-flash-lite',
+  ],
   openai: ['gpt-4o-mini', 'gpt-4o'],
   claude: ['claude-3-5-sonnet-latest', 'claude-3-7-sonnet-latest'],
 };

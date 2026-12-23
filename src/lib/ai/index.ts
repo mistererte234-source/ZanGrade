@@ -15,7 +15,7 @@ export function resolveAIProvider(settings: AISettings): {
       return {
         provider: new GeminiProvider({
           apiKey,
-          model: settings.model || 'gemini-2.5-flash',
+          model: settings.model || 'gemini-3.8-flash',
           temperature,
         }),
         fallbackUsed: false,

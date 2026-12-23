@@ -20,18 +20,33 @@ interface ProviderConfig {
   temperature: number;
 }
 
+export const GEMINI_FALLBACK_CHAIN = [
+  'gemini-3.8-flash',
+  'gemini-3.7-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash',
+  'gemini-3.1-flash-lite',
+] as const;
+
 export class GeminiProvider implements GradingAIProvider {
   readonly providerName = 'gemini' as const;
-  constructor(private readonly cfg: ProviderConfig) {}
+  private lastUsedModel: string;
+
+  constructor(private readonly cfg: ProviderConfig) {
+    this.lastUsedModel = cfg.model || GEMINI_FALLBACK_CHAIN[0];
+  }
+
+  private getModelChain(): string[] {
+    const preferred = this.cfg.model || GEMINI_FALLBACK_CHAIN[0];
+    const rest = GEMINI_FALLBACK_CHAIN.filter((m) => m !== preferred);
+    return [preferred, ...rest];
+  }
 
   private async callGemini(
     systemInstruction: string,
     promptText: string,
     images: ImagePayload[] = []
   ): Promise<unknown> {
-    const model = this.cfg.model || 'gemini-2.5-flash';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(this.cfg.apiKey)}`;
-
     const parts: Array<Record<string, unknown>> = [{ text: promptText }];
     for (const img of images) {
       parts.push({
@@ -51,35 +66,56 @@ export class GeminiProvider implements GradingAIProvider {
       },
     });
 
-    let res: Response | null = null;
-    const maxAttempts = 4;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: bodyPayload,
-      });
-      if (res.ok || (res.status !== 429 && res.status !== 503) || attempt === maxAttempts) {
-        break;
+    const chain = this.getModelChain();
+    let lastError = 'Tidak ada respons dari Gemini API.';
+
+    for (const model of chain) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(this.cfg.apiKey)}`;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 90000);
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: bodyPayload,
+          signal: controller.signal,
+        });
+        clearTimeout(timeout);
+
+        if (res.ok) {
+          const data = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (!text) {
+            lastError = `${model}: respons kosong`;
+            continue;
+          }
+          this.lastUsedModel = model;
+          return extractJsonFromModelText(text);
+        }
+
+        const errText = await res.text();
+        lastError = `${model} (${res.status}): ${errText.slice(0, 220)}`;
+
+        // Fallback to next model on 404/429/500/503
+        if ([404, 429, 500, 503].includes(res.status)) {
+          if (res.status === 429) {
+            await new Promise((r) => setTimeout(r, 1500));
+          }
+          continue;
+        }
+        throw new Error(`Gemini API error ${lastError}`);
+      } catch (err) {
+        clearTimeout(timeout);
+        if (err instanceof Error && err.message.startsWith('Gemini API error')) {
+          throw err;
+        }
+        lastError = `${model}: ${err instanceof Error ? err.message : 'network error'}`;
       }
-      // Respect Gemini Free Tier RPM limit with progressive backoff (4s, 8s, 14s)
-      const delayMs = attempt === 1 ? 4000 : attempt === 2 ? 8000 : 14000;
-      await new Promise((r) => setTimeout(r, delayMs));
     }
 
-    if (!res || !res.ok) {
-      const errText = res ? await res.text() : 'No response';
-      throw new Error(`Gemini API error (${res?.status ?? 0}): ${errText.slice(0, 300)}`);
-    }
-
-    const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) {
-      throw new Error('Gemini tidak mengembalikan respons teks.');
-    }
-    return extractJsonFromModelText(text);
+    throw new Error(`Semua 5 model Gemini gagal: ${lastError}`);
   }
 
   async extractQuestions(params: {
@@ -157,7 +193,7 @@ ${params.questions
     )) as AIGradingOutput;
     return {
       ...parsed,
-      model_name: this.cfg.model || 'gemini-2.5-flash',
+      model_name: this.lastUsedModel || this.cfg.model || GEMINI_FALLBACK_CHAIN[0],
     };
   }
 }

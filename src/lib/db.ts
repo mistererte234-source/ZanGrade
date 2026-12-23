@@ -25,7 +25,7 @@ export function getDefaultAISettings(): AISettings {
           ? 'claude'
           : 'mock',
     model: process.env.GEMINI_API_KEY
-      ? 'gemini-2.5-flash'
+      ? 'gemini-3.8-flash'
       : process.env.OPENAI_API_KEY
         ? 'gpt-4o-mini'
         : process.env.ANTHROPIC_API_KEY
