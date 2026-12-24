@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import { NextResponse } from 'next/server';
 import { getSessionUserId } from '@/lib/auth';
 import { readDb } from '@/lib/db';
+import { buildRosterIndex, normalizeRosterName, normalizeRosterNim } from '@/lib/roster';
 
 /**
  * PRD §24 — One-Click Excel Export:
@@ -53,24 +54,17 @@ export async function GET(
     const filteredRoster =
       group === 'all' ? roster : roster.filter((r) => (r.group || '') === group);
 
-    const normalizeNim = (v?: string | null) =>
-      (v || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
-    const normalizeName = (v?: string | null) =>
-      (v || '')
-        .replace(/\(\?\)/g, '')
-        .replace(/[^a-zA-Z0-9\s]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .toLowerCase();
-
-    const byNim = new Map<string, (typeof submissions)[number]>();
-    const byName = new Map<string, (typeof submissions)[number]>();
+    const subIndex = {
+      byNim: new Map<string, (typeof submissions)[number]>(),
+      byName: new Map<string, (typeof submissions)[number]>(),
+    };
     for (const s of submissions) {
-      const nk = normalizeNim(s.student.studentId);
-      if (nk && !byNim.has(nk)) byNim.set(nk, s);
-      const mk = normalizeName(s.student.name);
-      if (mk && !byName.has(mk)) byName.set(mk, s);
+      const nk = normalizeRosterNim(s.student.studentId);
+      if (nk && !subIndex.byNim.has(nk)) subIndex.byNim.set(nk, s);
+      const mk = normalizeRosterName(s.student.name);
+      if (mk && !subIndex.byName.has(mk)) subIndex.byName.set(mk, s);
     }
+    void buildRosterIndex;
 
     const siakadWb = new ExcelJS.Workbook();
     siakadWb.creator = 'ZanGrade';
@@ -90,7 +84,8 @@ export async function GET(
       filteredRoster.length > 0
         ? filteredRoster.map((r) => {
             const matched =
-              byNim.get(normalizeNim(r.nim)) || byName.get(normalizeName(r.name));
+              subIndex.byNim.get(normalizeRosterNim(r.nim)) ||
+              subIndex.byName.get(normalizeRosterName(r.name));
             const uasScore =
               typeof matched?.gradingResult?.finalScore === 'number'
                 ? matched.gradingResult.finalScore
