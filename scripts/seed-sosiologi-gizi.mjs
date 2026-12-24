@@ -1,4 +1,4 @@
-﻿import fs from 'node:fs/promises';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 
 const DB_PATH = path.join(process.cwd(), 'data', 'zangrade-db.json');
@@ -160,49 +160,61 @@ async function main() {
   const raw = await fs.readFile(DB_PATH, 'utf8');
   const db = JSON.parse(raw);
 
-  const user = db.users[0];
-  if (!user) throw new Error('No user found in DB');
+  const targetEmail = (process.argv[2] || '').trim().toLowerCase();
+  if (!targetEmail) {
+    console.error('Pakai: node scripts/seed-sosiologi-gizi.mjs <email-akun-dosen>');
+    console.error('Akun yang tersedia:');
+    for (const u of db.users) console.error(`  - ${u.email} (${u.name})`);
+    process.exit(1);
+  }
+
+  const user = db.users.find((u) => (u.email || '').toLowerCase() === targetEmail);
+  if (!user) {
+    console.error(`Akun "${targetEmail}" tidak ditemukan. Akun yang tersedia:`);
+    for (const u of db.users) console.error(`  - ${u.email} (${u.name})`);
+    process.exit(1);
+  }
 
   const now = new Date().toISOString();
   const examId = 'exam_sosiologi_gizi_uas';
 
   const rubrics = [
-    // Soal 1 â€” Kabupaten Kayangan (Total = 100)
+    // Soal 1 — Kabupaten Kayangan (Total = 100)
     // A. Analisis (35)
-    { id: 'sg_r1_a1', examId, questionId: 'sg_q1', questionLabel: 'Soal 1A', criterion: 'Analisis â€” Ketimpangan', weight: 8, expectedAnswer: 'Akses pangan bergizi, air bersih, sanitasi dan layanan kesehatan tidak merata; pengetahuan tidak otomatis dapat diterapkan.' },
-    { id: 'sg_r1_a2', examId, questionId: 'sg_q1', questionLabel: 'Soal 1A', criterion: 'Analisis â€” Lintas sektor', weight: 8, expectedAnswer: 'Determinan berada di berbagai sektor; koordinasi lemah menghambat konvergensi intervensi spesifik dan sensitif.' },
-    { id: 'sg_r1_a3', examId, questionId: 'sg_q1', questionLabel: 'Soal 1A', criterion: 'Analisis â€” Jangka panjang', weight: 8, expectedAnswer: 'Perbaikan gizi membutuhkan kesinambungan; orientasi hasil cepat tidak sesuai dengan kebutuhan tersebut.' },
-    { id: 'sg_r1_a4', examId, questionId: 'sg_q1', questionLabel: 'Soal 1A', criterion: 'Analisis â€” Pertentangan kepentingan', weight: 6, expectedAnswer: 'Prioritas politik dan alokasi anggaran dapat tidak sesuai kebutuhan masyarakat.' },
-    { id: 'sg_r1_a5', examId, questionId: 'sg_q1', questionLabel: 'Soal 1A', criterion: 'Analisis â€” Sintesis', weight: 5, expectedAnswer: 'Menghubungkan hambatan struktural dengan keterbatasan intervensi individu (PMT & edukasi tidak cukup sendiri).' },
+    { id: 'sg_r1_a1', examId, questionId: 'sg_q1', questionLabel: 'Soal 1A', criterion: 'Analisis — Ketimpangan', weight: 8, expectedAnswer: 'Akses pangan bergizi, air bersih, sanitasi dan layanan kesehatan tidak merata; pengetahuan tidak otomatis dapat diterapkan.' },
+    { id: 'sg_r1_a2', examId, questionId: 'sg_q1', questionLabel: 'Soal 1A', criterion: 'Analisis — Lintas sektor', weight: 8, expectedAnswer: 'Determinan berada di berbagai sektor; koordinasi lemah menghambat konvergensi intervensi spesifik dan sensitif.' },
+    { id: 'sg_r1_a3', examId, questionId: 'sg_q1', questionLabel: 'Soal 1A', criterion: 'Analisis — Jangka panjang', weight: 8, expectedAnswer: 'Perbaikan gizi membutuhkan kesinambungan; orientasi hasil cepat tidak sesuai dengan kebutuhan tersebut.' },
+    { id: 'sg_r1_a4', examId, questionId: 'sg_q1', questionLabel: 'Soal 1A', criterion: 'Analisis — Pertentangan kepentingan', weight: 6, expectedAnswer: 'Prioritas politik dan alokasi anggaran dapat tidak sesuai kebutuhan masyarakat.' },
+    { id: 'sg_r1_a5', examId, questionId: 'sg_q1', questionLabel: 'Soal 1A', criterion: 'Analisis — Sintesis', weight: 5, expectedAnswer: 'Menghubungkan hambatan struktural dengan keterbatasan intervensi individu (PMT & edukasi tidak cukup sendiri).' },
     // B. Peran negara dan institusi politik (30)
-    { id: 'sg_r1_b1', examId, questionId: 'sg_q1', questionLabel: 'Soal 1B', criterion: 'Peran Negara â€” Regulator', weight: 5, expectedAnswer: 'Kebijakan dan jaminan akses pangan bergizi, kesehatan, air bersih dan sanitasi.' },
-    { id: 'sg_r1_b2', examId, questionId: 'sg_q1', questionLabel: 'Soal 1B', criterion: 'Peran Negara â€” Pelayanan publik', weight: 5, expectedAnswer: 'Penyediaan fasilitas, tenaga dan layanan yang dapat diakses.' },
-    { id: 'sg_r1_b3', examId, questionId: 'sg_q1', questionLabel: 'Soal 1B', criterion: 'Peran Negara â€” Redistribusi', weight: 5, expectedAnswer: 'Alokasi sumber daya berdasarkan kebutuhan dan kerentanan.' },
-    { id: 'sg_r1_b4', examId, questionId: 'sg_q1', questionLabel: 'Soal 1B', criterion: 'Peran Negara â€” Koordinasi', weight: 5, expectedAnswer: 'Integrasi program lintas sektor dan pembagian tanggung jawab.' },
-    { id: 'sg_r1_b5', examId, questionId: 'sg_q1', questionLabel: 'Soal 1B', criterion: 'Peran Negara â€” Komitmen politik', weight: 5, expectedAnswer: 'Prioritas pembangunan gizi jangka panjang dan kesinambungan program.' },
-    { id: 'sg_r1_b6', examId, questionId: 'sg_q1', questionLabel: 'Soal 1B', criterion: 'Peran Negara â€” Akuntabilitas', weight: 5, expectedAnswer: 'Pengawasan anggaran, pelaksanaan, indikator dan evaluasi.' },
+    { id: 'sg_r1_b1', examId, questionId: 'sg_q1', questionLabel: 'Soal 1B', criterion: 'Peran Negara — Regulator', weight: 5, expectedAnswer: 'Kebijakan dan jaminan akses pangan bergizi, kesehatan, air bersih dan sanitasi.' },
+    { id: 'sg_r1_b2', examId, questionId: 'sg_q1', questionLabel: 'Soal 1B', criterion: 'Peran Negara — Pelayanan publik', weight: 5, expectedAnswer: 'Penyediaan fasilitas, tenaga dan layanan yang dapat diakses.' },
+    { id: 'sg_r1_b3', examId, questionId: 'sg_q1', questionLabel: 'Soal 1B', criterion: 'Peran Negara — Redistribusi', weight: 5, expectedAnswer: 'Alokasi sumber daya berdasarkan kebutuhan dan kerentanan.' },
+    { id: 'sg_r1_b4', examId, questionId: 'sg_q1', questionLabel: 'Soal 1B', criterion: 'Peran Negara — Koordinasi', weight: 5, expectedAnswer: 'Integrasi program lintas sektor dan pembagian tanggung jawab.' },
+    { id: 'sg_r1_b5', examId, questionId: 'sg_q1', questionLabel: 'Soal 1B', criterion: 'Peran Negara — Komitmen politik', weight: 5, expectedAnswer: 'Prioritas pembangunan gizi jangka panjang dan kesinambungan program.' },
+    { id: 'sg_r1_b6', examId, questionId: 'sg_q1', questionLabel: 'Soal 1B', criterion: 'Peran Negara — Akuntabilitas', weight: 5, expectedAnswer: 'Pengawasan anggaran, pelaksanaan, indikator dan evaluasi.' },
     // C. Tiga rekomendasi kebijakan (30)
-    { id: 'sg_r1_c1', examId, questionId: 'sg_q1', questionLabel: 'Soal 1C', criterion: 'Rekomendasi 1 â€” Konvergensi (5 relevansi + 5 kekonkretan)', weight: 10, expectedAnswer: 'Integrasi intervensi spesifik dan sensitif; sasaran bersama, koordinasi dan pembagian peran. Argumentasi panjang tidak wajib.' },
-    { id: 'sg_r1_c2', examId, questionId: 'sg_q1', questionLabel: 'Soal 1C', criterion: 'Rekomendasi 2 â€” Anggaran berkeadilan (5 relevansi + 5 kekonkretan)', weight: 10, expectedAnswer: 'Prioritaskan wilayah/kelompok rentan berdasarkan kebutuhan dan hasil program. Alternatif setara diterima.' },
-    { id: 'sg_r1_c3', examId, questionId: 'sg_q1', questionLabel: 'Soal 1C', criterion: 'Rekomendasi 3 â€” Komitmen berkelanjutan (5 relevansi + 5 kekonkretan)', weight: 10, expectedAnswer: 'Target jangka panjang, kesinambungan pendanaan, monitoring dan evaluasi. Nilai tiga rekomendasi terbaik yang berbeda secara substantif.' },
+    { id: 'sg_r1_c1', examId, questionId: 'sg_q1', questionLabel: 'Soal 1C', criterion: 'Rekomendasi 1 — Konvergensi (5 relevansi + 5 kekonkretan)', weight: 10, expectedAnswer: 'Integrasi intervensi spesifik dan sensitif; sasaran bersama, koordinasi dan pembagian peran. Argumentasi panjang tidak wajib.' },
+    { id: 'sg_r1_c2', examId, questionId: 'sg_q1', questionLabel: 'Soal 1C', criterion: 'Rekomendasi 2 — Anggaran berkeadilan (5 relevansi + 5 kekonkretan)', weight: 10, expectedAnswer: 'Prioritaskan wilayah/kelompok rentan berdasarkan kebutuhan dan hasil program. Alternatif setara diterima.' },
+    { id: 'sg_r1_c3', examId, questionId: 'sg_q1', questionLabel: 'Soal 1C', criterion: 'Rekomendasi 3 — Komitmen berkelanjutan (5 relevansi + 5 kekonkretan)', weight: 10, expectedAnswer: 'Target jangka panjang, kesinambungan pendanaan, monitoring dan evaluasi. Nilai tiga rekomendasi terbaik yang berbeda secara substantif.' },
     // D. Sistematika (5)
     { id: 'sg_r1_d1', examId, questionId: 'sg_q1', questionLabel: 'Soal 1D', criterion: 'Sistematika dan relevansi kasus Kayangan', weight: 5, expectedAnswer: '5 = runtut & relevan; 3 = cukup runtut; 1 = sulit diikuti; 0 = tidak ada jawaban.' },
 
-    // Soal 2 â€” Kecamatan Widodari (Total = 100)
+    // Soal 2 — Kecamatan Widodari (Total = 100)
     // A. Alasan pelibatan institusi agama (35)
-    { id: 'sg_r2_a1', examId, questionId: 'sg_q2', questionLabel: 'Soal 2A', criterion: 'Alasan â€” Nilai dan norma', weight: 8, expectedAnswer: 'Agama dapat membentuk kebiasaan makan, pilihan pangan dan perilaku kesehatan.' },
-    { id: 'sg_r2_a2', examId, questionId: 'sg_q2', questionLabel: 'Soal 2A', criterion: 'Alasan â€” Otoritas dan kepercayaan', weight: 8, expectedAnswer: 'Legitimasi tokoh agama meningkatkan potensi penerimaan pesan gizi.' },
-    { id: 'sg_r2_a3', examId, questionId: 'sg_q2', questionLabel: 'Soal 2A', criterion: 'Alasan â€” Identitas dan keselarasan nilai', weight: 7, expectedAnswer: 'Pesan yang selaras dengan keyakinan dan identitas komunitas lebih mudah diterima.' },
-    { id: 'sg_r2_a4', examId, questionId: 'sg_q2', questionLabel: 'Soal 2A', criterion: 'Alasan â€” Modal sosial', weight: 7, expectedAnswer: 'Jaringan, solidaritas dan dukungan komunitas membantu partisipasi dan perubahan perilaku.' },
-    { id: 'sg_r2_a5', examId, questionId: 'sg_q2', questionLabel: 'Soal 2A', criterion: 'Alasan â€” Sintesis', weight: 5, expectedAnswer: 'Menghubungkan keterbatasan edukasi konvensional dengan potensi institusi agama pada kasus Widodari. Kerangka mikro/meso/makro diterima.' },
+    { id: 'sg_r2_a1', examId, questionId: 'sg_q2', questionLabel: 'Soal 2A', criterion: 'Alasan — Nilai dan norma', weight: 8, expectedAnswer: 'Agama dapat membentuk kebiasaan makan, pilihan pangan dan perilaku kesehatan.' },
+    { id: 'sg_r2_a2', examId, questionId: 'sg_q2', questionLabel: 'Soal 2A', criterion: 'Alasan — Otoritas dan kepercayaan', weight: 8, expectedAnswer: 'Legitimasi tokoh agama meningkatkan potensi penerimaan pesan gizi.' },
+    { id: 'sg_r2_a3', examId, questionId: 'sg_q2', questionLabel: 'Soal 2A', criterion: 'Alasan — Identitas dan keselarasan nilai', weight: 7, expectedAnswer: 'Pesan yang selaras dengan keyakinan dan identitas komunitas lebih mudah diterima.' },
+    { id: 'sg_r2_a4', examId, questionId: 'sg_q2', questionLabel: 'Soal 2A', criterion: 'Alasan — Modal sosial', weight: 7, expectedAnswer: 'Jaringan, solidaritas dan dukungan komunitas membantu partisipasi dan perubahan perilaku.' },
+    { id: 'sg_r2_a5', examId, questionId: 'sg_q2', questionLabel: 'Soal 2A', criterion: 'Alasan — Sintesis', weight: 5, expectedAnswer: 'Menghubungkan keterbatasan edukasi konvensional dengan potensi institusi agama pada kasus Widodari. Kerangka mikro/meso/makro diterima.' },
     // B. Potensi peran institusi agama (30)
-    { id: 'sg_r2_b1', examId, questionId: 'sg_q2', questionLabel: 'Soal 2B', criterion: 'Peran â€” Trusted community anchors', weight: 10, expectedAnswer: 'Pihak tepercaya yang menyampaikan pesan gizi, membentuk norma dan memotivasi partisipasi.' },
-    { id: 'sg_r2_b2', examId, questionId: 'sg_q2', questionLabel: 'Soal 2B', criterion: 'Peran â€” Frontline providers / first responders', weight: 10, expectedAnswer: 'Dukungan langsung melalui relawan, edukasi, bantuan pangan dan mobilisasi masyarakat.' },
-    { id: 'sg_r2_b3', examId, questionId: 'sg_q2', questionLabel: 'Soal 2B', criterion: 'Peran â€” Emerging systems actors', weight: 10, expectedAnswer: 'Menjembatani komunitas dengan Puskesmas, Posyandu dan layanan sosial melalui kemitraan, rujukan dan advokasi.' },
+    { id: 'sg_r2_b1', examId, questionId: 'sg_q2', questionLabel: 'Soal 2B', criterion: 'Peran — Trusted community anchors', weight: 10, expectedAnswer: 'Pihak tepercaya yang menyampaikan pesan gizi, membentuk norma dan memotivasi partisipasi.' },
+    { id: 'sg_r2_b2', examId, questionId: 'sg_q2', questionLabel: 'Soal 2B', criterion: 'Peran — Frontline providers / first responders', weight: 10, expectedAnswer: 'Dukungan langsung melalui relawan, edukasi, bantuan pangan dan mobilisasi masyarakat.' },
+    { id: 'sg_r2_b3', examId, questionId: 'sg_q2', questionLabel: 'Soal 2B', criterion: 'Peran — Emerging systems actors', weight: 10, expectedAnswer: 'Menjembatani komunitas dengan Puskesmas, Posyandu dan layanan sosial melalui kemitraan, rujukan dan advokasi.' },
     // C. Tiga strategi beserta argumentasi (30)
-    { id: 'sg_r2_c1', examId, questionId: 'sg_q2', questionLabel: 'Soal 2C', criterion: 'Strategi 1 â€” Integrasi pesan gizi (5 ketepatan + 5 argumentasi)', weight: 10, expectedAnswer: 'Puskesmas & tokoh agama menyusun pesan anemia, obesitas & gizi seimbang dalam kegiatan keagamaan/makan bersama. Wajib disertai argumentasi relevan.' },
-    { id: 'sg_r2_c2', examId, questionId: 'sg_q2', questionLabel: 'Soal 2C', criterion: 'Strategi 2 â€” Penguatan kapasitas (5 ketepatan + 5 argumentasi)', weight: 10, expectedAnswer: 'Pelatihan tokoh agama/relawan tentang gizi dan komunikasi perubahan perilaku untuk memanfaatkan jaringan & kurangi miskonsepsi. Wajib argumentasi.' },
-    { id: 'sg_r2_c3', examId, questionId: 'sg_q2', questionLabel: 'Soal 2C', criterion: 'Strategi 3 â€” Kemitraan dengan Puskesmas (5 ketepatan + 5 argumentasi)', weight: 10, expectedAnswer: 'Pembagian peran, kegiatan bersama, rujukan dan evaluasi guna meningkatkan jangkauan/akses/keberlanjutan. Institusi agama melengkapi, bukan menggantikan tenaga kesehatan.' },
+    { id: 'sg_r2_c1', examId, questionId: 'sg_q2', questionLabel: 'Soal 2C', criterion: 'Strategi 1 — Integrasi pesan gizi (5 ketepatan + 5 argumentasi)', weight: 10, expectedAnswer: 'Puskesmas & tokoh agama menyusun pesan anemia, obesitas & gizi seimbang dalam kegiatan keagamaan/makan bersama. Wajib disertai argumentasi relevan.' },
+    { id: 'sg_r2_c2', examId, questionId: 'sg_q2', questionLabel: 'Soal 2C', criterion: 'Strategi 2 — Penguatan kapasitas (5 ketepatan + 5 argumentasi)', weight: 10, expectedAnswer: 'Pelatihan tokoh agama/relawan tentang gizi dan komunikasi perubahan perilaku untuk memanfaatkan jaringan & kurangi miskonsepsi. Wajib argumentasi.' },
+    { id: 'sg_r2_c3', examId, questionId: 'sg_q2', questionLabel: 'Soal 2C', criterion: 'Strategi 3 — Kemitraan dengan Puskesmas (5 ketepatan + 5 argumentasi)', weight: 10, expectedAnswer: 'Pembagian peran, kegiatan bersama, rujukan dan evaluasi guna meningkatkan jangkauan/akses/keberlanjutan. Institusi agama melengkapi, bukan menggantikan tenaga kesehatan.' },
     // D. Sistematika (5)
     { id: 'sg_r2_d1', examId, questionId: 'sg_q2', questionLabel: 'Soal 2D', criterion: 'Sistematika dan relevansi kasus Widodari', weight: 5, expectedAnswer: '5 = runtut & relevan; 3 = cukup runtut; 1 = sulit diikuti; 0 = tidak ada jawaban.' },
   ];
@@ -223,7 +235,7 @@ async function main() {
     userId: user.id,
     courseName: 'Sosiologi Gizi',
     examName: 'UAS Sosiologi Gizi',
-    semester: 'S1 Gizi â€” Semester 3',
+    semester: 'S1 Gizi — Semester 3',
     className: 'Kelas 1 & 2 (147 Mhs)',
     lecturer: user.name,
     minScore: 0,
@@ -231,7 +243,7 @@ async function main() {
     scoringMode: 'rubric_conversion',
     strictness: 'balanced',
     scopeInstruction:
-      'Nilai substansi, bukan kesamaan redaksi/panjang tulisan/hafalan istilah. Jangan double-counting gagasan berulang. Skor parsial analisis/peran: 100% tepat lengkap kait kasus; 75% tepat kurang lengkap; 50% deskriptif/sebagian benar; 25% sangat terbatas; 0% kosong/salah. Rekomendasi Soal 1: 5 relevansi + 5 kekonkretan (tanpa wajib argumen panjang). Strategi Soal 2: 5 ketepatan + 5 argumentasi wajib. Sistematika: 5 runtut, 3 cukup, 1 sulit diikuti, 0 kosong. Nilai akhir = (Skor Soal 1 + Skor Soal 2) / 2. Jangan menebak tulisan buram â€” tandai untuk review dosen. Cocokkan NIM/Nama mahasiswa dengan Daftar Mahasiswa Resmi (147 orang).',
+      'Nilai substansi, bukan kesamaan redaksi/panjang tulisan/hafalan istilah. Jangan double-counting gagasan berulang. Skor parsial analisis/peran: 100% tepat lengkap kait kasus; 75% tepat kurang lengkap; 50% deskriptif/sebagian benar; 25% sangat terbatas; 0% kosong/salah. Rekomendasi Soal 1: 5 relevansi + 5 kekonkretan (tanpa wajib argumen panjang). Strategi Soal 2: 5 ketepatan + 5 argumentasi wajib. Sistematika: 5 runtut, 3 cukup, 1 sulit diikuti, 0 kosong. Nilai akhir = (Skor Soal 1 + Skor Soal 2) / 2. Jangan menebak tulisan buram — tandai untuk review dosen. Cocokkan NIM/Nama mahasiswa dengan Daftar Mahasiswa Resmi (147 orang).',
     topics: [
       { id: 'sg_top_1', name: 'Peran Negara dan Institusi Politik (Kasus Kayangan)', activeForGrading: true },
       { id: 'sg_top_2', name: 'Institusi Agama dan Masalah Gizi (Kasus Widodari)', activeForGrading: true },
@@ -269,12 +281,18 @@ async function main() {
     updatedAt: now,
   };
 
+  const existingExam = db.exams.find((e) => e.id === examId);
+  const existingSubs = db.submissions.filter((s) => s.examId === examId).length;
+  if (existingExam) {
+    exam.createdAt = existingExam.createdAt || now;
+  }
+
   db.exams = db.exams.filter((e) => e.id !== examId);
   db.exams.unshift(exam);
 
   await fs.writeFile(DB_PATH, JSON.stringify(db, null, 2), 'utf8');
   console.log(
-    `âœ“ Seeded "${exam.examName}" with ${rubrics.length} rubrics (Soal 1=${w1}, Soal 2=${w2}, total=${w1 + w2}) and ${roster.length} roster students (Kelas 1=${KELAS_1.length}, Kelas 2=${KELAS_2.length}).`
+    `OK: "${exam.examName}" dipasang ke akun ${user.email} (${user.name}) | ${rubrics.length} rubrik (Soal 1=${w1}, Soal 2=${w2}) | ${roster.length} mahasiswa roster (Kelas 1=${KELAS_1.length}, Kelas 2=${KELAS_2.length}) | ${existingSubs} nilai lama tetap aman.`
   );
 }
 
@@ -282,4 +300,3 @@ main().catch((err) => {
   console.error(err);
   process.exit(1);
 });
-
