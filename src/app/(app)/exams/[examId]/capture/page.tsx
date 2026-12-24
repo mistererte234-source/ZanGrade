@@ -166,7 +166,8 @@ export default function QuickCapturePage() {
         },
         body: JSON.stringify({
           studentNameHint: studentHint.trim() || undefined,
-          allowDuplicate,
+          allowDuplicate: true,
+          saveOnly: true,
           pages: pages.map((p) => ({
             originalBase64: p.processed.originalBase64,
             enhancedBase64: p.processed.enhancedBase64,
@@ -282,33 +283,38 @@ export default function QuickCapturePage() {
         </div>
       )}
 
-      {/* Last Graded Instant Card */}
+      {/* Last Saved Instant Card */}
       {lastResult && pages.length === 0 && (
         <div className="card-minimal p-5 border-emerald-200 bg-emerald-50/40 space-y-3">
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
-                <CheckCircle2 className="w-4 h-4" /> Tersimpan ({lastResult.pages.length} halaman)
+                <CheckCircle2 className="w-4 h-4" /> Foto tersimpan ke VPS ({lastResult.pages.length} halaman)
               </div>
               <h2 className="text-lg font-semibold text-slate-900 mt-1">
                 {lastResult.student.name}
               </h2>
-              <p className="text-xs text-slate-500 font-mono">
-                {lastResult.student.studentId || 'NIM tidak terdeteksi'} • Confidence{' '}
-                {Math.round(lastResult.aiConfidence * 100)}%
+              <p className="text-xs text-slate-500">
+                {lastResult.gradingResult
+                  ? `Nilai: ${lastResult.gradingResult.finalScore}`
+                  : 'Status: Menunggu koreksi (tanpa AI otomatis)'}
               </p>
             </div>
-            <div className="text-right">
-              <span className="text-3xl font-bold text-slate-900 font-mono">
-                {lastResult.gradingResult?.finalScore}
-              </span>
-              <span className="block text-[11px] text-slate-500">/ {exam?.maxScore ?? 100}</span>
-            </div>
+            {lastResult.gradingResult && (
+              <div className="text-right">
+                <span className="text-3xl font-bold text-slate-900 font-mono">
+                  {lastResult.gradingResult.finalScore}
+                </span>
+                <span className="block text-[11px] text-slate-500">/ {exam?.maxScore ?? 100}</span>
+              </div>
+            )}
           </div>
 
-          <p className="text-xs text-slate-700 leading-relaxed bg-white/80 rounded-xl p-3 border border-slate-200/70">
-            {lastResult.gradingResult?.reason}
-          </p>
+          {lastResult.gradingResult?.reason && (
+            <p className="text-xs text-slate-700 leading-relaxed bg-white/80 rounded-xl p-3 border border-slate-200/70">
+              {lastResult.gradingResult.reason}
+            </p>
+          )}
 
           {lastResult.status === 'review' && (
             <div className="flex items-center gap-1.5 text-xs text-amber-700">
@@ -373,7 +379,7 @@ export default function QuickCapturePage() {
               Potret atau Upload Lembar Jawaban
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              Jika Nama &amp; NIM ada di lembar soal: potret <strong>Hal 1 (Lembar Soal)</strong> dulu, lalu klik <strong>+ Potret Hal 2 (Jawaban)</strong> sebelum tekan Nilai &amp; Simpan.
+              Potret <strong>Hal 1 (Lembar Soal / Nama &amp; NIM)</strong> dulu, lalu klik <strong>+ Hal 2 (Jawaban)</strong>, terus tekan <strong>Simpan</strong> (langsung masuk VPS tanpa nunggu AI).
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full">
@@ -510,7 +516,7 @@ export default function QuickCapturePage() {
               type="text"
               value={studentHint}
               onChange={(e) => setStudentHint(e.target.value)}
-              placeholder="Opsional: Nama mahasiswa (kosongkan agar AI baca otomatis dari foto)"
+              placeholder="Opsional: Nama mahasiswa (kosongkan juga aman, nanti dibaca dari foto)"
               className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:border-slate-900 focus:outline-none"
             />
           </div>
@@ -530,15 +536,15 @@ export default function QuickCapturePage() {
             <button
               type="button"
               disabled={grading || processingFile}
-              onClick={() => handleGradeAndSave(false)}
+              onClick={() => handleGradeAndSave(true)}
               className="py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               {grading ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin" /> Menilai {pages.length} Hal...
+                  <Loader2 className="w-4 h-4 animate-spin" /> Menyimpan {pages.length} Hal...
                 </>
               ) : (
-                <>Nilai & Simpan ({pages.length} Hal)</>
+                <>Simpan ({pages.length} Hal)</>
               )}
             </button>
           </div>

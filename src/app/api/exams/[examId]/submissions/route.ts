@@ -75,6 +75,7 @@ export async function POST(
       studentNameHint?: string;
       nimHint?: string;
       allowDuplicate?: boolean;
+      saveOnly?: boolean;
     };
 
     const incomingPages = body.pages || [];
@@ -169,6 +170,41 @@ export async function POST(
         mimeType: p.mimeType || 'image/jpeg',
         filename: p.filename,
       });
+    }
+
+    // Fast Save-Only Mode: skip AI grading so team can capture rapidly to VPS
+    if (body.saveOnly) {
+      const now = new Date().toISOString();
+      const hintName = (body.studentNameHint || '').trim();
+      const hintNim = (body.nimHint || '').trim() || null;
+
+      const submission: Submission = {
+        id: submissionId,
+        examId: exam.id,
+        student: {
+          id: studentId,
+          name: hintName || `Berkas #${submissionId.slice(-6).toUpperCase()}`,
+          studentId: hintNim,
+          className: exam.className,
+          nameConfidence: hintName ? 1 : 0,
+          nimConfidence: hintNim ? 1 : 0,
+        },
+        pages: savedPages,
+        transcription: '',
+        uncertainSegments: [],
+        status: 'waiting',
+        aiConfidence: 0,
+        uploadedBy: operatorName,
+        lastEditedBy: operatorName,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await mutateDb((draft) => {
+        draft.submissions.push(submission);
+      });
+
+      return NextResponse.json({ submission, saveOnly: true }, { status: 201 });
     }
 
     // Run 7-stage AI grading pipeline
