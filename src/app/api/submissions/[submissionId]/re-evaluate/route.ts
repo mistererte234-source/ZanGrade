@@ -93,9 +93,17 @@ export async function POST(
       studentNameHint: submission.student.name,
     });
 
+    const relevantRubrics = body.questionFilterId
+      ? exam.rubrics.filter((r) => r.questionId === body.questionFilterId)
+      : exam.rubrics;
+    const officialTotalWeight = relevantRubrics.reduce(
+      (acc, r) => acc + (Number(r.weight) || 0),
+      0
+    );
     const deterministicRaw = computeRawScoreFromRubrics(
       aiOutput.rubric_scores || [],
-      aiOutput.raw_score
+      aiOutput.raw_score,
+      officialTotalWeight
     );
 
     const newAiScore = convertRawToFinalScore(

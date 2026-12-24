@@ -96,8 +96,8 @@ TUGAS ANDA (7-Stage Pipeline):
 1. Baca identitas mahasiswa (Nama, NIM) dari SELURUH halaman yang dilampirkan (Catatan penting: mahasiswa sering menulis Nama & NIM di halaman 1 yang berupa **Lembar Soal / Cover**, sementara jawaban tulisan tangan ada di halaman 2 dst!). Sertakan confidence (0-1).${exam.roster && exam.roster.length > 0 ? ' Jika cocok dengan daftar mahasiswa resmi di atas, gunakan ejaan Nama & NIM persis sesuai daftar resmi.' : ''}
 2. Pisahkan bagian materi pada lembar jawaban. JANGAN menilai teks soal cetakan pada lembar soal sebagai jawaban mahasiswa — nilai HANYA jawaban yang ditulis mahasiswa. Abaikan semua materi di luar scope.
 3. Transkripsikan jawaban yang terlihat secara jujur (jangan mengarang jika buram).
-4. Cocokkan jawaban pada scope aktif dengan setiap komponen rubrik, sertakan kutipan evidence dari tulisan mahasiswa dan perkiraan koordinat kotak normalisasi (x, y, w, h antara 0-1) jika memungkinkan.
-5. Hitung raw_score (0-100) sebagai jumlah skor rubrik yang proporsional terhadap total bobot rubrik aktif.
+4. Cocokkan jawaban pada scope aktif dengan **SETIAP** komponen rubrik. **WAJIB mengembalikan TEPAT ${activeRubrics.length} item** di dalam array "rubric_scores" (satu item untuk setiap rubric_id di atas, JANGAN PERNAH melewati/menghapus rubrik yang tidak dijawab!). Jika tidak dijawab/salah/tidak relevan, tetap cantumkan rubric_id tersebut dengan "score": 0 dan "status": "missing". Sertakan kutipan evidence dari tulisan mahasiswa dan perkiraan koordinat kotak normalisasi (x, y, w, h antara 0-1) jika memungkinkan.
+5. Gunakan "max_score" persis sesuai angka "Max Score" pada daftar rubrik di atas (JANGAN ubah ke skala 100), dan hitung "raw_score" (0-100) = (jumlah seluruh score / ${activeRubrics.reduce((a, b) => a + b.weight, 0)}) * 100.
 6. Susun ringkasan alasan objektif berbahasa Indonesia yang jelas, ringkas, dan siap diaudit.
 
 FORMAT JSON OUTPUT (WAJIB PERSIS):

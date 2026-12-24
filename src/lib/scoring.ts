@@ -21,16 +21,26 @@ export function convertRawToFinalScore(
 
 /**
  * Deterministic raw score (0..100) from rubric item scores.
- * Supports arbitrary total weights (e.g. 100 or 200 where 2 essays × 100 = average).
+ * Uses the exam's official total rubric weight when provided so omitted/skipped
+ * rubric items count as 0 instead of inflating the score to 100.
  */
 export function computeRawScoreFromRubrics(
-  rubricScores: Array<{ score: number; max_score: number }>,
-  fallbackRawScore: number
+  rubricScores: Array<{ score: number; max_score: number; rubric_id?: string }>,
+  fallbackRawScore: number,
+  expectedTotalWeight?: number
 ): number {
   if (!Array.isArray(rubricScores) || rubricScores.length === 0) {
     return Math.max(0, Math.min(100, Math.round(fallbackRawScore * 10) / 10));
   }
-  const totalMax = rubricScores.reduce((acc, r) => acc + (Number(r.max_score) || 0), 0);
+  const returnedMax = rubricScores.reduce(
+    (acc, r) => acc + Math.max(0, Number(r.max_score) || 0),
+    0
+  );
+  const officialTotal =
+    typeof expectedTotalWeight === 'number' && expectedTotalWeight > 0
+      ? expectedTotalWeight
+      : returnedMax;
+  const totalMax = Math.max(officialTotal, returnedMax);
   if (totalMax <= 0) {
     return Math.max(0, Math.min(100, Math.round(fallbackRawScore * 10) / 10));
   }

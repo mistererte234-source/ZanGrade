@@ -178,9 +178,14 @@ export async function POST(
       studentNameHint: body.studentNameHint,
     });
 
+    const officialTotalWeight = exam.rubrics.reduce(
+      (acc, r) => acc + (Number(r.weight) || 0),
+      0
+    );
     const deterministicRaw = computeRawScoreFromRubrics(
       aiOutput.rubric_scores || [],
-      aiOutput.raw_score
+      aiOutput.raw_score,
+      officialTotalWeight
     );
 
     const aiScore = convertRawToFinalScore(
