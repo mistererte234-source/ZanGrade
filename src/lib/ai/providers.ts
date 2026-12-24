@@ -21,11 +21,11 @@ interface ProviderConfig {
 }
 
 export const GEMINI_FALLBACK_CHAIN = [
-  'gemini-3.8-flash',
-  'gemini-3.7-flash',
-  'gemini-3.6-flash',
-  'gemini-3.5-flash',
   'gemini-3.1-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-3.6-flash',
+  'gemini-3.7-flash',
+  'gemini-3.8-flash',
 ] as const;
 
 export class GeminiProvider implements GradingAIProvider {
@@ -72,7 +72,7 @@ export class GeminiProvider implements GradingAIProvider {
     for (const model of chain) {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(this.cfg.apiKey)}`;
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 90000);
+      const timeout = setTimeout(() => controller.abort(), 25000);
       try {
         const res = await fetch(url, {
           method: 'POST',
