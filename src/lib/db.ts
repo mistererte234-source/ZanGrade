@@ -13,7 +13,31 @@ import { buildDemoSheetSvg, savePrivateFile } from './storage';
 const DATA_DIR = path.join(process.cwd(), 'data');
 const DB_PATH = path.join(DATA_DIR, 'zangrade-db.json');
 
-let writeQueue: Promise<void> = Promise.resolve();
+declare global {
+  // Persist queue across Next.js dev HMR reloads inside the same Node process
+  var __zangradeWriteQueue: Promise<void> | undefined;
+  var __zangradeInitPromise: Promise<void> | undefined;
+}
+
+function getWriteQueue(): Promise<void> {
+  if (!globalThis.__zangradeWriteQueue) {
+    globalThis.__zangradeWriteQueue = Promise.resolve();
+  }
+  return globalThis.__zangradeWriteQueue;
+}
+
+function setWriteQueue(next: Promise<void>): void {
+  globalThis.__zangradeWriteQueue = next;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isTransientFsError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES' || code === 'EAGAIN';
+}
 
 export function getDefaultAISettings(): AISettings {
   return {
@@ -643,33 +667,110 @@ async function createSeedDatabase(): Promise<DatabaseSchema> {
   };
 }
 
-async function ensureDbExists(): Promise<void> {
+async function atomicWriteDb(db: DatabaseSchema): Promise<void> {
   await fs.mkdir(DATA_DIR, { recursive: true });
+  const serialized = JSON.stringify(db, null, 2);
+  const uniqueSuffix = `${process.pid}.${Date.now()}.${Math.random()
+    .toString(36)
+    .slice(2, 7)}`;
+  const tmpPath = `${DB_PATH}.${uniqueSuffix}.tmp`;
+
+  await fs.writeFile(tmpPath, serialized, 'utf8');
   try {
-    await fs.access(DB_PATH);
-  } catch {
-    const seeded = await createSeedDatabase();
-    await fs.writeFile(DB_PATH, JSON.stringify(seeded, null, 2), 'utf8');
+    const delays = [20, 45, 80, 130, 200];
+    let renamed = false;
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        await fs.rename(tmpPath, DB_PATH);
+        renamed = true;
+        break;
+      } catch (err) {
+        if (attempt < delays.length && isTransientFsError(err)) {
+          await sleep(delays[attempt]);
+          continue;
+        }
+        // Fallback for stubborn Windows file-locks on target
+        if (isTransientFsError(err)) {
+          await fs.copyFile(tmpPath, DB_PATH);
+          renamed = true;
+          break;
+        }
+        throw err;
+      }
+    }
+    if (!renamed) {
+      await fs.copyFile(tmpPath, DB_PATH);
+    }
+  } finally {
+    try {
+      await fs.unlink(tmpPath);
+    } catch {
+      // already renamed or cleaned up
+    }
   }
+}
+
+async function ensureDbExists(): Promise<void> {
+  if (!globalThis.__zangradeInitPromise) {
+    globalThis.__zangradeInitPromise = (async () => {
+      await fs.mkdir(DATA_DIR, { recursive: true });
+      try {
+        await fs.access(DB_PATH);
+      } catch {
+        const seeded = await createSeedDatabase();
+        await atomicWriteDb(seeded);
+      }
+    })().catch((err) => {
+      globalThis.__zangradeInitPromise = undefined;
+      throw err;
+    });
+  }
+  await globalThis.__zangradeInitPromise;
 }
 
 export async function readDb(): Promise<DatabaseSchema> {
   await ensureDbExists();
-  const raw = await fs.readFile(DB_PATH, 'utf8');
-  return JSON.parse(raw) as DatabaseSchema;
+  const delays = [20, 45, 90];
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    try {
+      const raw = await fs.readFile(DB_PATH, 'utf8');
+      if (!raw.trim()) {
+        throw new SyntaxError('Transient empty read during concurrent write');
+      }
+      return JSON.parse(raw) as DatabaseSchema;
+    } catch (err) {
+      lastErr = err;
+      if (
+        attempt < delays.length &&
+        (isTransientFsError(err) || err instanceof SyntaxError)
+      ) {
+        await sleep(delays[attempt]);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
 }
 
 export async function mutateDb<T>(
   mutator: (db: DatabaseSchema) => Promise<T> | T
 ): Promise<T> {
-  let result!: T;
-  writeQueue = writeQueue.then(async () => {
+  const run = async (): Promise<T> => {
     const db = await readDb();
-    result = await mutator(db);
-    const tmpPath = `${DB_PATH}.tmp`;
-    await fs.writeFile(tmpPath, JSON.stringify(db, null, 2), 'utf8');
-    await fs.rename(tmpPath, DB_PATH);
-  });
-  await writeQueue;
-  return result;
+    const outcome = await mutator(db);
+    await atomicWriteDb(db);
+    return outcome;
+  };
+
+  // Chain onto global queue without poisoning subsequent mutations if one throws
+  const task = getWriteQueue().then(run, run);
+  setWriteQueue(
+    task.then(
+      () => undefined,
+      () => undefined
+    )
+  );
+  return task;
 }

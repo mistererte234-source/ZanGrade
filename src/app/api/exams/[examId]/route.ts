@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getSessionUserId } from '@/lib/auth';
 import { mutateDb, readDb } from '@/lib/db';
 import { computeExamStats } from '@/lib/scoring';
+import { listExamPresence } from '@/lib/presence';
 import { deleteExamFiles } from '@/lib/storage';
 import type { Exam } from '@/types/zangrade';
 
@@ -33,6 +34,7 @@ export async function GET(
     exam,
     submissions,
     stats: computeExamStats(submissions),
+    operators: listExamPresence(userId, exam.id),
   });
 }
 
@@ -47,29 +49,62 @@ export async function PATCH(
 
   const { examId } = await context.params;
   try {
-    const body = (await req.json()) as Partial<Exam>;
+    const body = (await req.json()) as Partial<Exam> & {
+      expectedUpdatedAt?: string;
+      forceOverwrite?: boolean;
+    };
 
-    const updated = await mutateDb((db) => {
-      const idx = db.exams.findIndex((e) => e.id === examId && e.userId === userId);
-      if (idx === -1) return null;
-      const current = db.exams[idx];
-      const next: Exam = {
-        ...current,
-        ...body,
-        id: current.id,
-        userId: current.userId,
-        createdAt: current.createdAt,
-        updatedAt: new Date().toISOString(),
-      };
-      db.exams[idx] = next;
-      return next;
-    });
+    const outcome = await mutateDb(
+      (
+        db
+      ):
+        | { status: 'not_found' }
+        | { status: 'conflict'; current: Exam }
+        | { status: 'ok'; exam: Exam } => {
+        const idx = db.exams.findIndex((e) => e.id === examId && e.userId === userId);
+        if (idx === -1) return { status: 'not_found' };
+        const current = db.exams[idx];
 
-    if (!updated) {
+        if (
+          body.expectedUpdatedAt &&
+          !body.forceOverwrite &&
+          current.updatedAt !== body.expectedUpdatedAt
+        ) {
+          return { status: 'conflict', current };
+        }
+
+        const { expectedUpdatedAt: _exp, forceOverwrite: _force, ...patchFields } = body;
+        void _exp;
+        void _force;
+
+        const next: Exam = {
+          ...current,
+          ...patchFields,
+          id: current.id,
+          userId: current.userId,
+          createdAt: current.createdAt,
+          updatedAt: new Date().toISOString(),
+        };
+        db.exams[idx] = next;
+        return { status: 'ok', exam: next };
+      }
+    );
+
+    if (outcome.status === 'not_found') {
       return NextResponse.json({ error: 'Ujian tidak ditemukan.' }, { status: 404 });
     }
+    if (outcome.status === 'conflict') {
+      return NextResponse.json(
+        {
+          error: 'Pengaturan ujian baru saja diubah oleh penilai lain.',
+          code: 'CONFLICT',
+          currentExam: outcome.current,
+        },
+        { status: 409 }
+      );
+    }
 
-    return NextResponse.json({ exam: updated });
+    return NextResponse.json({ exam: outcome.exam });
   } catch (err) {
     console.error('Update exam error:', err);
     return NextResponse.json({ error: 'Gagal memperbarui ujian.' }, { status: 500 });

@@ -122,6 +122,20 @@ export async function deleteExamFiles(examId: string): Promise<void> {
   }
 }
 
+export async function deleteStudentFiles(
+  examId: string,
+  studentId: string
+): Promise<void> {
+  const safeExam = sanitizeSegment(examId);
+  const safeStudent = sanitizeSegment(studentId);
+  const studentDir = path.join(UPLOAD_ROOT, 'exams', safeExam, safeStudent);
+  try {
+    await fs.rm(studentDir, { recursive: true, force: true });
+  } catch {
+    // ignore if directory does not exist
+  }
+}
+
 /**
  * Generate a clean, realistic handwritten-style SVG exam sheet for demo seed data
  * so the split-screen viewer & evidence highlighting work out of the box.

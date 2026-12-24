@@ -19,6 +19,29 @@ export function convertRawToFinalScore(
   return Math.round(finalScore * 10) / 10;
 }
 
+/**
+ * Deterministic raw score (0..100) from rubric item scores.
+ * Supports arbitrary total weights (e.g. 100 or 200 where 2 essays × 100 = average).
+ */
+export function computeRawScoreFromRubrics(
+  rubricScores: Array<{ score: number; max_score: number }>,
+  fallbackRawScore: number
+): number {
+  if (!Array.isArray(rubricScores) || rubricScores.length === 0) {
+    return Math.max(0, Math.min(100, Math.round(fallbackRawScore * 10) / 10));
+  }
+  const totalMax = rubricScores.reduce((acc, r) => acc + (Number(r.max_score) || 0), 0);
+  if (totalMax <= 0) {
+    return Math.max(0, Math.min(100, Math.round(fallbackRawScore * 10) / 10));
+  }
+  const totalEarned = rubricScores.reduce((acc, r) => {
+    const maxVal = Math.max(0, Number(r.max_score) || 0);
+    const earnedVal = Math.max(0, Math.min(maxVal, Number(r.score) || 0));
+    return acc + earnedVal;
+  }, 0);
+  return Math.round((totalEarned / totalMax) * 1000) / 10;
+}
+
 export function generatePolicyVersion(courseName: string): string {
   const year = new Date().getFullYear();
   const slug = courseName

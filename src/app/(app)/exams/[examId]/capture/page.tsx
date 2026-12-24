@@ -15,9 +15,11 @@ import {
   Plus,
   Trash2,
   Layers,
+  Users,
 } from 'lucide-react';
 import { preprocessAnswerFile, type PreprocessedImage } from '@/lib/image-preprocess';
-import type { Exam, Submission } from '@/types/zangrade';
+import { getOperatorHeaders, getOperatorId } from '@/lib/operator';
+import type { Exam, PresenceOperator, Submission } from '@/types/zangrade';
 
 interface CapturedPage {
   id: string;
@@ -42,6 +44,13 @@ export default function QuickCapturePage() {
   const [grading, setGrading] = useState(false);
   const [lastResult, setLastResult] = useState<Submission | null>(null);
   const [sessionCount, setSessionCount] = useState(0);
+  const [totalExamCount, setTotalExamCount] = useState<number | null>(null);
+  const [operators, setOperators] = useState<PresenceOperator[]>([]);
+  const [dupConflict, setDupConflict] = useState<{
+    message: string;
+    existingSubmission: Submission;
+    detectedScore?: number;
+  } | null>(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -49,12 +58,49 @@ export default function QuickCapturePage() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data?.exam) setExam(data.exam);
+        if (typeof data?.stats?.total === 'number') setTotalExamCount(data.stats.total);
+        if (Array.isArray(data?.operators)) setOperators(data.operators);
       });
+  }, [examId]);
+
+  // Live heartbeat for Mode Keroyokan
+  useEffect(() => {
+    let active = true;
+    async function beat() {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      try {
+        const res = await fetch('/api/presence', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...getOperatorHeaders() },
+          body: JSON.stringify({ examId, activity: 'capture' }),
+        });
+        if (!res.ok || !active) return;
+        const data = await res.json();
+        if (Array.isArray(data?.operators)) setOperators(data.operators);
+        if (typeof data?.syncMeta?.submissionCount === 'number') {
+          setTotalExamCount(data.syncMeta.submissionCount);
+        }
+      } catch {
+        // ignore transient network glitches
+      }
+    }
+    beat();
+    const timer = setInterval(beat, 7000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      fetch('/api/presence', {
+        method: 'DELETE',
+        headers: getOperatorHeaders(),
+        keepalive: true,
+      }).catch(() => undefined);
+    };
   }, [examId]);
 
   async function handleAddFiles(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return;
     setError('');
+    setDupConflict(null);
     setLastResult(null);
     setProcessingFile(true);
     try {
@@ -106,16 +152,21 @@ export default function QuickCapturePage() {
     });
   }
 
-  async function handleGradeAndSave() {
+  async function handleGradeAndSave(allowDuplicate = false) {
     if (pages.length === 0) return;
     setGrading(true);
     setError('');
+    if (allowDuplicate) setDupConflict(null);
     try {
       const res = await fetch(`/api/exams/${examId}/submissions`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...getOperatorHeaders(),
+        },
         body: JSON.stringify({
           studentNameHint: studentHint.trim() || undefined,
+          allowDuplicate,
           pages: pages.map((p) => ({
             originalBase64: p.processed.originalBase64,
             enhancedBase64: p.processed.enhancedBase64,
@@ -125,9 +176,19 @@ export default function QuickCapturePage() {
         }),
       });
       const data = await res.json();
+      if (res.status === 409 && data.code === 'DUPLICATE_STUDENT' && data.existingSubmission) {
+        setDupConflict({
+          message: data.error,
+          existingSubmission: data.existingSubmission,
+          detectedScore: data.detectedScore,
+        });
+        return;
+      }
       if (!res.ok) throw new Error(data.error);
+      setDupConflict(null);
       setLastResult(data.submission);
       setSessionCount((c) => c + 1);
+      setTotalExamCount((c) => (typeof c === 'number' ? c + 1 : c));
       setPages([]);
       setActiveIdx(0);
       setStudentHint('');
@@ -139,19 +200,29 @@ export default function QuickCapturePage() {
   }
 
   const activePage = pages[activeIdx];
+  const myOpId = typeof window !== 'undefined' ? getOperatorId() : '';
+  const peerCount = operators.filter((o) => o.operatorId !== myOpId).length;
 
   return (
     <div className="max-w-xl mx-auto space-y-5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
           href={`/exams/${examId}`}
           className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900"
         >
           <ArrowLeft className="w-3.5 h-3.5" /> Selesai & Lihat Rekap
         </Link>
-        <span className="px-2.5 py-1 rounded-full bg-slate-900 text-white text-[11px] font-medium">
-          Sesi ini: {sessionCount} mahasiswa
-        </span>
+        <div className="flex items-center gap-1.5">
+          {peerCount > 0 && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-medium">
+              <Users className="w-3 h-3" /> +{peerCount} tim aktif
+            </span>
+          )}
+          <span className="px-2.5 py-1 rounded-full bg-slate-900 text-white text-[11px] font-medium">
+            HP ini: {sessionCount}
+            {typeof totalExamCount === 'number' ? ` • Total tim: ${totalExamCount}` : ''}
+          </span>
+        </div>
       </div>
 
       <div>
@@ -166,6 +237,48 @@ export default function QuickCapturePage() {
       {error && (
         <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700">
           {error}
+        </div>
+      )}
+
+      {dupConflict && (
+        <div className="card-minimal p-4 border-amber-300 bg-amber-50/70 space-y-3">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div className="space-y-1 text-xs">
+              <p className="font-semibold text-amber-950">
+                Anti-Duplikat: Mahasiswa Ini Sudah Diinput!
+              </p>
+              <p className="text-amber-900 leading-relaxed">{dupConflict.message}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <Link
+              href={`/exams/${examId}/students/${dupConflict.existingSubmission.id}`}
+              className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-950 text-xs font-medium hover:bg-amber-100/50"
+            >
+              Lihat Data Existing
+            </Link>
+            <button
+              type="button"
+              onClick={() => {
+                setDupConflict(null);
+                setPages([]);
+                setActiveIdx(0);
+                setStudentHint('');
+              }}
+              className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 cursor-pointer"
+            >
+              Lewati & Foto Berikutnya
+            </button>
+            <button
+              type="button"
+              disabled={grading}
+              onClick={() => handleGradeAndSave(true)}
+              className="px-3 py-1.5 rounded-lg border border-amber-300 text-amber-800 hover:bg-amber-100/60 text-xs font-medium cursor-pointer"
+            >
+              Tetap Simpan Baru
+            </button>
+          </div>
         </div>
       )}
 
@@ -415,7 +528,7 @@ export default function QuickCapturePage() {
             <button
               type="button"
               disabled={grading || processingFile}
-              onClick={handleGradeAndSave}
+              onClick={() => handleGradeAndSave(false)}
               className="py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               {grading ? (

@@ -51,6 +51,13 @@ export function buildGradingUserPrompt(params: {
           .join('\n')}\n`
       : '';
 
+  const rosterBlock =
+    exam.roster && exam.roster.length > 0
+      ? `\nDAFTAR MAHASISWA RESMI (${exam.roster.length} orang — cocokkan NIM & Nama tulisan tangan ke daftar ini jika terlihat mirip):\n${exam.roster
+          .map((r) => `${r.nim} | ${r.name}`)
+          .join('\n')}\n`
+      : '';
+
   const strictnessGuide: Record<StrictnessLevel, string> = {
     lenient:
       'Strictness: LENIENT — beri poin parsial yang proporsional jika konsep inti sudah mengarah benar meski penjelasan ringkas.',
@@ -84,9 +91,9 @@ ${activeRubrics
       `- rubric_id: "${r.id}" | ${r.questionLabel || 'Umum'} | Kriteria: ${r.criterion} | Max Score: ${r.weight} | Ekspektasi: ${r.expectedAnswer}`
   )
   .join('\n')}
-${calibrationBlock}
+${calibrationBlock}${rosterBlock}
 TUGAS ANDA (7-Stage Pipeline):
-1. Baca identitas mahasiswa (Nama, NIM) dari lembar jawaban beserta confidence (0-1).
+1. Baca identitas mahasiswa (Nama, NIM) dari lembar jawaban beserta confidence (0-1).${exam.roster && exam.roster.length > 0 ? ' Jika cocok dengan daftar mahasiswa resmi di atas, gunakan ejaan Nama & NIM persis sesuai daftar resmi.' : ''}
 2. Pisahkan bagian materi pada lembar jawaban. Abaikan semua materi di luar scope.
 3. Transkripsikan jawaban yang terlihat secara jujur (jangan mengarang jika buram).
 4. Cocokkan jawaban pada scope aktif dengan setiap komponen rubrik, sertakan kutipan evidence dari tulisan mahasiswa dan perkiraan koordinat kotak normalisasi (x, y, w, h antara 0-1) jika memungkinkan.

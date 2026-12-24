@@ -16,8 +16,10 @@ import {
   Sparkles,
   Edit3,
   Trash2,
+  Users,
 } from 'lucide-react';
-import type { Exam, RubricScore, Submission } from '@/types/zangrade';
+import { getOperatorHeaders, getOperatorId } from '@/lib/operator';
+import type { Exam, PresenceOperator, RubricScore, Submission } from '@/types/zangrade';
 
 /**
  * PRD §26 & §27 — Student Detail Page with Split Layout & Evidence Highlighting
@@ -46,6 +48,16 @@ export default function StudentDetailPage() {
   const [saving, setSaving] = useState(false);
   const [reevaluating, setReevaluating] = useState(false);
   const [toast, setToast] = useState('');
+  const [operators, setOperators] = useState<PresenceOperator[]>([]);
+  const [conflictSubmission, setConflictSubmission] = useState<Submission | null>(null);
+
+  const applySubmissionToForm = useCallback((sub: Submission) => {
+    setSubmission(sub);
+    setEditName(sub.student.name || '');
+    setEditNim(sub.student.studentId || '');
+    setOverrideScore(String(sub.gradingResult?.finalScore ?? ''));
+    setEditReason(sub.gradingResult?.reason || '');
+  }, []);
 
   const loadDetail = useCallback(async () => {
     try {
@@ -55,32 +67,69 @@ export default function StudentDetailPage() {
         return;
       }
       const data = await res.json();
-      setSubmission(data.submission);
       setExam(data.exam);
-      setEditName(data.submission.student.name || '');
-      setEditNim(data.submission.student.studentId || '');
-      setOverrideScore(String(data.submission.gradingResult?.finalScore ?? ''));
-      setEditReason(data.submission.gradingResult?.reason || '');
+      applySubmissionToForm(data.submission);
+      setConflictSubmission(null);
     } finally {
       setLoading(false);
     }
-  }, [examId, router, submissionId]);
+  }, [applySubmissionToForm, examId, router, submissionId]);
 
   useEffect(() => {
     loadDetail();
   }, [loadDetail]);
+
+  // Live co-presence heartbeat so teammates see who is editing this student
+  useEffect(() => {
+    let active = true;
+    async function beat() {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      try {
+        const res = await fetch('/api/presence', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...getOperatorHeaders() },
+          body: JSON.stringify({
+            examId,
+            submissionId,
+            activity: 'student',
+            studentName: submission?.student.name,
+          }),
+        });
+        if (!res.ok || !active) return;
+        const data = await res.json();
+        if (Array.isArray(data?.operators)) setOperators(data.operators);
+      } catch {
+        // ignore transient errors
+      }
+    }
+    beat();
+    const timer = setInterval(beat, 6000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      fetch('/api/presence', {
+        method: 'DELETE',
+        headers: getOperatorHeaders(),
+        keepalive: true,
+      }).catch(() => undefined);
+    };
+  }, [examId, submission?.student.name, submissionId]);
 
   function showToast(msg: string) {
     setToast(msg);
     setTimeout(() => setToast(''), 3000);
   }
 
-  async function handleSaveChanges(markCompleted = false) {
+  async function handleSaveChanges(markCompleted = false, forceOverwrite = false) {
+    if (!submission) return;
     setSaving(true);
     try {
       const res = await fetch(`/api/submissions/${submissionId}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...getOperatorHeaders(),
+        },
         body: JSON.stringify({
           studentName: editName,
           studentId: editNim || null,
@@ -88,11 +137,19 @@ export default function StudentDetailPage() {
           reason: editReason,
           overrideNote: overrideNote || undefined,
           markCompleted,
+          expectedUpdatedAt: submission.updatedAt,
+          forceOverwrite,
         }),
       });
       const data = await res.json();
+      if (res.status === 409 && data.code === 'CONFLICT' && data.currentSubmission) {
+        setConflictSubmission(data.currentSubmission);
+        showToast('Konflik terdeteksi: penilai lain baru saja mengubah data ini.');
+        return;
+      }
       if (!res.ok) throw new Error(data.error);
-      setSubmission(data.submission);
+      applySubmissionToForm(data.submission);
+      setConflictSubmission(null);
       setOverrideNote('');
       showToast(markCompleted ? 'Disimpan & ditandai selesai review.' : 'Perubahan berhasil disimpan.');
     } catch (err) {
@@ -104,20 +161,34 @@ export default function StudentDetailPage() {
 
   async function handleReevaluate(
     mode: 'strict' | 'lenient' | 'balanced' | 'latest_rubric',
-    questionFilterId?: string
+    questionFilterId?: string,
+    forceOverwrite = false
   ) {
+    if (!submission) return;
     setReevaluating(true);
     try {
       const res = await fetch(`/api/submissions/${submissionId}/re-evaluate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode, questionFilterId }),
+        headers: {
+          'Content-Type': 'application/json',
+          ...getOperatorHeaders(),
+        },
+        body: JSON.stringify({
+          mode,
+          questionFilterId,
+          expectedUpdatedAt: submission.updatedAt,
+          forceOverwrite,
+        }),
       });
       const data = await res.json();
+      if (res.status === 409 && data.code === 'CONFLICT' && data.currentSubmission) {
+        setConflictSubmission(data.currentSubmission);
+        showToast('Konflik terdeteksi sebelum hasil evaluasi disimpan.');
+        return;
+      }
       if (!res.ok) throw new Error(data.error);
-      setSubmission(data.submission);
-      setOverrideScore(String(data.submission.gradingResult?.finalScore ?? ''));
-      setEditReason(data.submission.gradingResult?.reason || '');
+      applySubmissionToForm(data.submission);
+      setConflictSubmission(null);
       showToast('Evaluasi ulang AI selesai.');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal evaluasi ulang.');
@@ -128,7 +199,10 @@ export default function StudentDetailPage() {
 
   async function handleDeleteSubmission() {
     if (!confirm('Hapus data lembar jawaban mahasiswa ini?')) return;
-    const res = await fetch(`/api/submissions/${submissionId}`, { method: 'DELETE' });
+    const res = await fetch(`/api/submissions/${submissionId}`, {
+      method: 'DELETE',
+      headers: getOperatorHeaders(),
+    });
     if (res.ok) router.replace(`/exams/${examId}`);
   }
 
@@ -154,6 +228,10 @@ export default function StudentDetailPage() {
   const highlightBox = selectedRubric?.evidenceRegions?.[0]?.box;
 
   const confPct = Math.round(submission.aiConfidence * 100);
+  const myOpId = typeof window !== 'undefined' ? getOperatorId() : '';
+  const coViewers = operators.filter(
+    (o) => o.operatorId !== myOpId && o.submissionId === submissionId
+  );
   const confBadgeClass =
     submission.aiConfidence >= 0.9
       ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -188,6 +266,61 @@ export default function StudentDetailPage() {
           </button>
         </div>
       </div>
+
+      {/* Co-presence & Conflict Banners (Mode Keroyokan) */}
+      {coViewers.length > 0 && (
+        <div className="rounded-2xl bg-indigo-50/80 border border-indigo-200 px-4 py-3 flex items-center gap-2.5 text-xs text-indigo-950">
+          <Users className="w-4 h-4 text-indigo-600 shrink-0" />
+          <span>
+            <strong>Sedang dibuka bareng:</strong>{' '}
+            {coViewers.map((c) => c.operatorName).join(', ')} juga lagi membuka lembar
+            mahasiswa ini. Koordinasikan sebelum klik Simpan biar nggak saling timpa.
+          </span>
+        </div>
+      )}
+
+      {conflictSubmission && (
+        <div className="card-minimal p-4 border-amber-300 bg-amber-50/80 space-y-3">
+          <div className="flex items-start gap-2.5 text-xs">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-semibold text-amber-950">
+                Proteksi Anti-Timpa: Data Baru Saja Diubah oleh{' '}
+                {conflictSubmission.lastEditedBy || 'Penilai Lain'}!
+              </p>
+              <p className="text-amber-900">
+                Nilai terbaru di server sekarang{' '}
+                <strong className="font-mono">
+                  {conflictSubmission.gradingResult?.finalScore ?? '—'}
+                </strong>{' '}
+                (Nama: <strong>{conflictSubmission.student.name}</strong>), sedangkan di
+                layar Anda tertulis <strong className="font-mono">{overrideScore}</strong>.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                applySubmissionToForm(conflictSubmission);
+                setConflictSubmission(null);
+                showToast('Data terbaru dari server berhasil dimuat.');
+              }}
+              className="px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 cursor-pointer"
+            >
+              Gunakan Data Terbaru Server
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => handleSaveChanges(false, true)}
+              className="px-3.5 py-1.5 rounded-xl border border-amber-300 bg-white text-amber-900 hover:bg-amber-100/60 text-xs font-medium cursor-pointer"
+            >
+              Tetap Timpa dengan Nilai Saya
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Split Layout (PRD §26) */}
       <div className="grid lg:grid-cols-12 gap-6 items-start">

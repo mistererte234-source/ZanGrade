@@ -23,6 +23,7 @@ export async function GET(
   const { searchParams } = new URL(req.url);
   const sort = searchParams.get('sort') || 'score_asc';
   const format = searchParams.get('format') || 'xlsx';
+  const group = searchParams.get('group') || 'all';
 
   const db = await readDb();
   const exam = db.exams.find((e) => e.id === examId && e.userId === userId);
@@ -46,6 +47,94 @@ export async function GET(
   const safeFileSlug = `${exam.examName}-${exam.className}`
     .replace(/[^a-zA-Z0-9-_]+/g, '_')
     .slice(0, 60);
+
+  if (format === 'siakad') {
+    const roster = exam.roster || [];
+    const filteredRoster =
+      group === 'all' ? roster : roster.filter((r) => (r.group || '') === group);
+
+    const normalizeNim = (v?: string | null) =>
+      (v || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+    const normalizeName = (v?: string | null) =>
+      (v || '')
+        .replace(/\(\?\)/g, '')
+        .replace(/[^a-zA-Z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+
+    const byNim = new Map<string, (typeof submissions)[number]>();
+    const byName = new Map<string, (typeof submissions)[number]>();
+    for (const s of submissions) {
+      const nk = normalizeNim(s.student.studentId);
+      if (nk && !byNim.has(nk)) byNim.set(nk, s);
+      const mk = normalizeName(s.student.name);
+      if (mk && !byName.has(mk)) byName.set(mk, s);
+    }
+
+    const siakadWb = new ExcelJS.Workbook();
+    siakadWb.creator = 'ZanGrade';
+    siakadWb.created = new Date();
+    const siakadSheet = siakadWb.addWorksheet('Nilai');
+
+    const headers = [
+      'NIM',
+      'NAMA',
+      'Periode 1 # Kognitif # UTS Ujian Tulis(20 %)',
+      'Periode 2 # Kognitif # UAS Ujian Tulis(25 %)',
+      'Periode 2 # Kegiatan Partisipatif # Tugas Berbasis Kasus(55 %)',
+    ];
+    siakadSheet.addRow(headers);
+
+    const rowsToWrite =
+      filteredRoster.length > 0
+        ? filteredRoster.map((r) => {
+            const matched =
+              byNim.get(normalizeNim(r.nim)) || byName.get(normalizeName(r.name));
+            const uasScore =
+              typeof matched?.gradingResult?.finalScore === 'number'
+                ? matched.gradingResult.finalScore
+                : 0;
+            return [r.nim, r.name, 0, uasScore, 0];
+          })
+        : submissions.map((s) => [
+            s.student.studentId || '',
+            s.student.name,
+            0,
+            typeof s.gradingResult?.finalScore === 'number'
+              ? s.gradingResult.finalScore
+              : 0,
+            0,
+          ]);
+
+    for (const rowVals of rowsToWrite) {
+      siakadSheet.addRow(rowVals);
+    }
+
+    siakadSheet.columns = [
+      { width: 15 },
+      { width: 42 },
+      { width: 44 },
+      { width: 44 },
+      { width: 58 },
+    ];
+
+    const headerRow = siakadSheet.getRow(1);
+    headerRow.font = { name: 'Calibri', size: 11, bold: true };
+
+    const groupSlug =
+      group === 'all' ? 'SEMUA' : group.replace(/[^a-zA-Z0-9]+/g, '_');
+    const siakadBuf = await siakadWb.xlsx.writeBuffer();
+
+    return new NextResponse(new Uint8Array(siakadBuf), {
+      status: 200,
+      headers: {
+        'Content-Type':
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition': `attachment; filename="Nilai_${safeFileSlug}_${groupSlug}.xlsx"`,
+      },
+    });
+  }
 
   if (format === 'json') {
     const payload = {

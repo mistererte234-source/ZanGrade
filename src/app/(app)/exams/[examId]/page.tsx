@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
@@ -18,20 +18,58 @@ import {
   SlidersHorizontal,
   FileSpreadsheet,
   Sparkles,
+  Users,
+  RefreshCw,
+  Eye,
 } from 'lucide-react';
 import { preprocessAnswerFile } from '@/lib/image-preprocess';
-import type { Exam, ExamStats, Submission } from '@/types/zangrade';
+import { getOperatorHeaders, getOperatorId } from '@/lib/operator';
+import type { Exam, ExamStats, PresenceOperator, Submission } from '@/types/zangrade';
 
 type TabKey = 'rekap' | 'upload' | 'rubrik';
 type SortKey = 'score_asc' | 'score_desc' | 'name_asc' | 'nim_asc';
 
+interface StagedPagePayload {
+  originalBase64: string;
+  enhancedBase64?: string;
+  mimeType: string;
+  filename: string;
+}
+
 interface QueueItem {
   id: string;
   filename: string;
-  status: 'waiting' | 'reading' | 'scoring' | 'completed' | 'review' | 'error';
+  status:
+    | 'waiting'
+    | 'reading'
+    | 'scoring'
+    | 'completed'
+    | 'review'
+    | 'duplicate'
+    | 'error';
   studentName?: string;
   score?: number;
   error?: string;
+  existingSubmissionId?: string;
+  retryPages?: StagedPagePayload[];
+  retryHint?: string;
+}
+
+function normKeyNim(nim?: string | null): string {
+  if (!nim) return '';
+  const c = nim.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+  return c.length >= 4 ? c : '';
+}
+
+function normKeyName(name?: string | null): string {
+  if (!name) return '';
+  const c = name
+    .replace(/\(\?\)/g, '')
+    .replace(/[^a-zA-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  return c && c !== 'mahasiswa tanpa nama' && c.length >= 3 ? c : '';
 }
 
 export default function ExamWorkspacePage() {
@@ -49,6 +87,7 @@ export default function ExamWorkspacePage() {
   const [sort, setSort] = useState<SortKey>('score_asc');
   const [search, setSearch] = useState('');
   const [onlyReview, setOnlyReview] = useState(false);
+  const [onlyDuplicates, setOnlyDuplicates] = useState(false);
 
   // Batch upload queue
   const [queue, setQueue] = useState<QueueItem[]>([]);
@@ -56,25 +95,111 @@ export default function ExamWorkspacePage() {
   const [studentHint, setStudentHint] = useState('');
   const [uploading, setUploading] = useState(false);
 
-  const loadData = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/exams/${examId}`);
-      if (!res.ok) {
-        router.replace('/exams');
-        return;
-      }
-      const data = await res.json();
-      setExam(data.exam);
-      setSubmissions(data.submissions || []);
-      setStats(data.stats);
-    } finally {
-      setLoading(false);
-    }
-  }, [examId, router]);
+  // Live Collaboration & Sync state
+  const [operators, setOperators] = useState<PresenceOperator[]>([]);
+  const [syncing, setSyncing] = useState(false);
+  const uploadingRef = useRef(false);
+  const lastSyncMetaRef = useRef<{ count: number; latest: string }>({
+    count: -1,
+    latest: '',
+  });
 
   useEffect(() => {
-    loadData();
+    uploadingRef.current = uploading;
+  }, [uploading]);
+
+  const loadData = useCallback(
+    async (silent = false) => {
+      if (silent) setSyncing(true);
+      try {
+        const res = await fetch(`/api/exams/${examId}`, { cache: 'no-store' });
+        if (!res.ok) {
+          if (!silent) router.replace('/exams');
+          return;
+        }
+        const data = await res.json();
+        const nextExam: Exam = data.exam;
+        const nextSubs: Submission[] = data.submissions || [];
+        setExam(nextExam);
+        setSubmissions(nextSubs);
+        setStats(data.stats);
+        if (Array.isArray(data.operators)) setOperators(data.operators);
+
+        let latest = nextExam?.updatedAt || '';
+        for (const s of nextSubs) {
+          if (s.updatedAt > latest) latest = s.updatedAt;
+        }
+        lastSyncMetaRef.current = { count: nextSubs.length, latest };
+      } finally {
+        if (!silent) setLoading(false);
+        setSyncing(false);
+      }
+    },
+    [examId, router]
+  );
+
+  useEffect(() => {
+    loadData(false);
   }, [loadData]);
+
+  // Live presence heartbeat + auto-refresh when teammates upload or edit
+  useEffect(() => {
+    let active = true;
+    async function beat() {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      try {
+        const res = await fetch('/api/presence', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...getOperatorHeaders() },
+          body: JSON.stringify({ examId, activity: tab }),
+        });
+        if (!res.ok || !active) return;
+        const data = await res.json();
+        if (Array.isArray(data?.operators)) setOperators(data.operators);
+        if (!uploadingRef.current && data?.syncMeta) {
+          const { submissionCount, latestUpdatedAt } = data.syncMeta as {
+            submissionCount: number;
+            latestUpdatedAt: string;
+          };
+          if (
+            lastSyncMetaRef.current.count !== -1 &&
+            (submissionCount !== lastSyncMetaRef.current.count ||
+              latestUpdatedAt !== lastSyncMetaRef.current.latest)
+          ) {
+            await loadData(true);
+          }
+        }
+      } catch {
+        // ignore transient errors
+      }
+    }
+
+    beat();
+    const timer = setInterval(beat, 6000);
+    const onFocus = () => {
+      if (!uploadingRef.current) {
+        loadData(true);
+        beat();
+      }
+    };
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [examId, loadData, tab]);
+
+  useEffect(() => {
+    return () => {
+      fetch('/api/presence', {
+        method: 'DELETE',
+        headers: getOperatorHeaders(),
+        keepalive: true,
+      }).catch(() => undefined);
+    };
+  }, []);
 
   async function handleFilesSelected(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return;
@@ -94,7 +219,7 @@ export default function ExamWorkspacePage() {
       ]);
 
       try {
-        const pages = [];
+        const pages: StagedPagePayload[] = [];
         for (const f of files) {
           const pre = await preprocessAnswerFile(f);
           pages.push({
@@ -108,15 +233,38 @@ export default function ExamWorkspacePage() {
           prev.map((q) => (q.id === qId ? { ...q, status: 'scoring' } : q))
         );
 
+        const cleanHint = studentHint.trim() || undefined;
         const res = await fetch(`/api/exams/${examId}/submissions`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...getOperatorHeaders(),
+          },
           body: JSON.stringify({
             pages,
-            studentNameHint: studentHint.trim() || undefined,
+            studentNameHint: cleanHint,
           }),
         });
         const data = await res.json();
+        if (res.status === 409 && data.code === 'DUPLICATE_STUDENT') {
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.id === qId
+                ? {
+                    ...q,
+                    status: 'duplicate',
+                    studentName:
+                      data.detectedStudent?.name || data.existingSubmission?.student?.name,
+                    error: data.error,
+                    existingSubmissionId: data.existingSubmission?.id,
+                    retryPages: pages,
+                    retryHint: cleanHint,
+                  }
+                : q
+            )
+          );
+          return;
+        }
         if (!res.ok) throw new Error(data.error);
 
         setQueue((prev) =>
@@ -146,7 +294,7 @@ export default function ExamWorkspacePage() {
         );
       } finally {
         setUploading(false);
-        await loadData();
+        await loadData(true);
       }
       return;
     }
@@ -168,25 +316,47 @@ export default function ExamWorkspacePage() {
 
       try {
         const pre = await preprocessAnswerFile(f);
+        const singlePages: StagedPagePayload[] = [
+          {
+            originalBase64: pre.originalBase64,
+            enhancedBase64: pre.enhancedBase64,
+            mimeType: pre.mimeType,
+            filename: pre.filename,
+          },
+        ];
         setQueue((prev) =>
           prev.map((q) => (q.id === qId ? { ...q, status: 'scoring' } : q))
         );
 
         const res = await fetch(`/api/exams/${examId}/submissions`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...getOperatorHeaders(),
+          },
           body: JSON.stringify({
-            pages: [
-              {
-                originalBase64: pre.originalBase64,
-                enhancedBase64: pre.enhancedBase64,
-                mimeType: pre.mimeType,
-                filename: pre.filename,
-              },
-            ],
+            pages: singlePages,
           }),
         });
         const data = await res.json();
+        if (res.status === 409 && data.code === 'DUPLICATE_STUDENT') {
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.id === qId
+                ? {
+                    ...q,
+                    status: 'duplicate',
+                    studentName:
+                      data.detectedStudent?.name || data.existingSubmission?.student?.name,
+                    error: data.error,
+                    existingSubmissionId: data.existingSubmission?.id,
+                    retryPages: singlePages,
+                  }
+                : q
+            )
+          );
+          continue;
+        }
         if (!res.ok) throw new Error(data.error);
 
         setQueue((prev) =>
@@ -217,16 +387,77 @@ export default function ExamWorkspacePage() {
     }
 
     setUploading(false);
-    await loadData();
+    await loadData(true);
+  }
+
+  async function handleForceSaveDuplicate(qId: string) {
+    const target = queue.find((q) => q.id === qId);
+    if (!target?.retryPages) return;
+    setQueue((prev) =>
+      prev.map((q) => (q.id === qId ? { ...q, status: 'scoring', error: undefined } : q))
+    );
+    try {
+      const res = await fetch(`/api/exams/${examId}/submissions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getOperatorHeaders(),
+        },
+        body: JSON.stringify({
+          pages: target.retryPages,
+          studentNameHint: target.retryHint,
+          allowDuplicate: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      setQueue((prev) =>
+        prev.map((q) =>
+          q.id === qId
+            ? {
+                ...q,
+                status: data.submission.status,
+                studentName: data.submission.student.name,
+                score: data.submission.gradingResult?.finalScore,
+                retryPages: undefined,
+                existingSubmissionId: undefined,
+              }
+            : q
+        )
+      );
+      await loadData(true);
+    } catch (err) {
+      setQueue((prev) =>
+        prev.map((q) =>
+          q.id === qId
+            ? {
+                ...q,
+                status: 'error',
+                error: err instanceof Error ? err.message : 'Gagal menyimpan duplikat',
+              }
+            : q
+        )
+      );
+    }
   }
 
   async function toggleStandardLock() {
     if (!exam) return;
     const res = await fetch(`/api/exams/${exam.id}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ standardLocked: !exam.standardLocked }),
+      headers: {
+        'Content-Type': 'application/json',
+        ...getOperatorHeaders(),
+      },
+      body: JSON.stringify({
+        standardLocked: !exam.standardLocked,
+        expectedUpdatedAt: exam.updatedAt,
+      }),
     });
+    if (res.status === 409) {
+      await loadData(true);
+      return;
+    }
     if (res.ok) {
       const data = await res.json();
       setExam(data.exam);
@@ -246,6 +477,29 @@ export default function ExamWorkspacePage() {
     if (res.ok) router.replace('/exams');
   }
 
+  const duplicateSubmissionIds = useMemo(() => {
+    const byNim = new Map<string, string[]>();
+    const byName = new Map<string, string[]>();
+    for (const s of submissions) {
+      const nk = normKeyNim(s.student.studentId);
+      if (nk) {
+        byNim.set(nk, [...(byNim.get(nk) || []), s.id]);
+      }
+      const mk = normKeyName(s.student.name);
+      if (mk) {
+        byName.set(mk, [...(byName.get(mk) || []), s.id]);
+      }
+    }
+    const dups = new Set<string>();
+    for (const ids of byNim.values()) {
+      if (ids.length > 1) ids.forEach((id) => dups.add(id));
+    }
+    for (const ids of byName.values()) {
+      if (ids.length > 1) ids.forEach((id) => dups.add(id));
+    }
+    return dups;
+  }, [submissions]);
+
   if (loading || !exam || !stats) {
     return (
       <div className="card-minimal p-10 text-center text-sm text-slate-400">
@@ -254,11 +508,15 @@ export default function ExamWorkspacePage() {
     );
   }
 
+  const myOpId = typeof window !== 'undefined' ? getOperatorId() : '';
   const activeTopics = exam.topics.filter((t) => t.activeForGrading).map((t) => t.name);
   const ignoredTopics = exam.topics.filter((t) => !t.activeForGrading).map((t) => t.name);
 
   const visibleSubmissions = submissions
     .filter((s) => {
+      if (onlyDuplicates && !duplicateSubmissionIds.has(s.id)) {
+        return false;
+      }
       if (onlyReview) {
         const score = s.gradingResult?.finalScore ?? 100;
         const suspicious = s.status === 'review' || s.aiConfidence < 0.8 || score < 70;
@@ -358,6 +616,58 @@ export default function ExamWorkspacePage() {
             </a>
           </div>
         </div>
+
+        {/* Live Collaboration & Sync Strip (Mode Keroyokan) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/85 border border-slate-200/80 px-3.5 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              Live Sync ({operators.length || 1} penilai aktif)
+            </span>
+            {operators.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {operators.map((op) => {
+                  const isMe = op.operatorId === myOpId;
+                  const actLabel =
+                    op.activity === 'capture'
+                      ? 'Quick Capture'
+                      : op.activity === 'upload'
+                        ? 'Batch Upload'
+                        : op.activity === 'student'
+                          ? `Review: ${op.studentName || 'Mahasiswa'}`
+                          : op.activity === 'rubrik'
+                            ? 'Rubrik'
+                            : 'Rekap';
+                  return (
+                    <span
+                      key={op.operatorId}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                        isMe
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : op.activity === 'student'
+                            ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                            : 'bg-slate-50 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      <Users className="w-3 h-3 opacity-75" />
+                      {op.operatorName}
+                      {isMe ? ' (Anda)' : ''} • {actLabel}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => loadData(true)}
+            disabled={syncing}
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+          >
+            <RefreshCw className={`w-3 h-3 ${syncing ? 'animate-spin' : ''}`} />
+            Sinkronkan
+          </button>
+        </div>
       </div>
 
       {/* Progress & Score Distribution Dashboard (PRD §22 & §47) */}
@@ -365,8 +675,18 @@ export default function ExamWorkspacePage() {
         <div className="lg:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="card-minimal p-4">
             <span className="text-[11px] font-medium text-slate-400 uppercase">Total</span>
-            <p className="text-2xl font-semibold text-slate-900 mt-1">{stats.total}</p>
-            <span className="text-[11px] text-slate-500">Mahasiswa</span>
+            <p className="text-2xl font-semibold text-slate-900 mt-1">
+              {stats.total}
+              {exam.roster && exam.roster.length > 0 && (
+                <span className="text-sm font-normal text-slate-400">
+                  {' '}
+                  / {exam.roster.length}
+                </span>
+              )}
+            </p>
+            <span className="text-[11px] text-slate-500">
+              {exam.roster && exam.roster.length > 0 ? 'Roster Resmi' : 'Mahasiswa'}
+            </span>
           </div>
           <div className="card-minimal p-4">
             <span className="text-[11px] font-medium text-slate-400 uppercase">Selesai</span>
@@ -460,6 +780,21 @@ export default function ExamWorkspacePage() {
                 <AlertTriangle className="w-3.5 h-3.5" />
                 Review Suspicious ({stats.needReview})
               </button>
+
+              {duplicateSubmissionIds.size > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyDuplicates((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                    onlyDuplicates
+                      ? 'border-rose-300 bg-rose-50 text-rose-800'
+                      : 'border-rose-200 bg-rose-50/50 text-rose-700 hover:bg-rose-50'
+                  }`}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  Cek Duplikat ({duplicateSubmissionIds.size})
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -534,6 +869,28 @@ export default function ExamWorkspacePage() {
                           Perlu Review
                         </span>
                       )}
+                      {duplicateSubmissionIds.has(sub.id) && (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[11px] font-medium">
+                          Terindikasi Kembar
+                        </span>
+                      )}
+                      {operators
+                        .filter(
+                          (o) => o.operatorId !== myOpId && o.submissionId === sub.id
+                        )
+                        .map((viewer) => (
+                          <span
+                            key={viewer.operatorId}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-medium"
+                          >
+                            <Eye className="w-3 h-3" /> Dibuka {viewer.operatorName}
+                          </span>
+                        ))}
+                      {sub.uploadedBy && (
+                        <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[10px]">
+                          oleh {sub.uploadedBy}
+                        </span>
+                      )}
                       {sub.student.nameConfidence < 0.75 && (
                         <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[11px]">
                           ⚠️ Konfirmasi nama
@@ -592,11 +949,32 @@ export default function ExamWorkspacePage() {
                             {idx + 1}
                           </td>
                           <td className="py-3.5 px-4">
-                            <div className="font-semibold text-slate-900">
-                              {sub.student.name}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-slate-900">
+                                {sub.student.name}
+                              </span>
+                              {duplicateSubmissionIds.has(sub.id) && (
+                                <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-semibold">
+                                  Kembar
+                                </span>
+                              )}
+                              {operators
+                                .filter(
+                                  (o) =>
+                                    o.operatorId !== myOpId && o.submissionId === sub.id
+                                )
+                                .map((viewer) => (
+                                  <span
+                                    key={viewer.operatorId}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-medium"
+                                  >
+                                    <Eye className="w-3 h-3" /> Dibuka {viewer.operatorName}
+                                  </span>
+                                ))}
                             </div>
                             <div className="text-[11px] text-slate-400 font-mono">
                               {sub.student.studentId || 'NIM tidak terdeteksi'}
+                              {sub.uploadedBy ? ` • Input: ${sub.uploadedBy}` : ''}
                             </div>
                             {sub.student.nameConfidence < 0.75 && (
                               <span className="inline-block mt-1 text-[10px] text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
@@ -642,13 +1020,38 @@ export default function ExamWorkspacePage() {
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
             <span>Klik baris mahasiswa untuk melihat lembar jawaban, evidence highlight, & override nilai.</span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <a
                 href={`/api/exams/${exam.id}/export?format=xlsx&sort=${sort}`}
                 className="inline-flex items-center gap-1.5 text-slate-800 font-medium hover:underline"
               >
                 <Download className="w-3.5 h-3.5" /> Unduh .xlsx
               </a>
+              {exam.roster && exam.roster.length > 0 && (
+                <>
+                  <span>•</span>
+                  <a
+                    href={`/api/exams/${exam.id}/export?format=siakad&group=Kelas%201`}
+                    className="text-emerald-700 font-medium hover:underline"
+                  >
+                    SIAKAD Kelas 1
+                  </a>
+                  <span>•</span>
+                  <a
+                    href={`/api/exams/${exam.id}/export?format=siakad&group=Kelas%202`}
+                    className="text-emerald-700 font-medium hover:underline"
+                  >
+                    SIAKAD Kelas 2
+                  </a>
+                  <span>•</span>
+                  <a
+                    href={`/api/exams/${exam.id}/export?format=siakad&group=all`}
+                    className="text-emerald-800 font-semibold hover:underline"
+                  >
+                    SIAKAD Semua ({exam.roster.length})
+                  </a>
+                </>
+              )}
               <span>•</span>
               <a
                 href={`/api/exams/${exam.id}/export?format=csv&sort=${sort}`}
@@ -755,10 +1158,37 @@ export default function ExamWorkspacePage() {
                       </p>
                       <p className="text-[11px] text-slate-400 truncate">{item.filename}</p>
                       {item.error && (
-                        <p className="text-[11px] text-red-600 mt-0.5">{item.error}</p>
+                        <p
+                          className={`text-[11px] mt-0.5 ${
+                            item.status === 'duplicate' ? 'text-amber-700' : 'text-red-600'
+                          }`}
+                        >
+                          {item.error}
+                        </p>
                       )}
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {item.status === 'duplicate' && (
+                        <>
+                          {item.existingSubmissionId && (
+                            <Link
+                              href={`/exams/${exam.id}/students/${item.existingSubmissionId}`}
+                              className="px-2 py-0.5 rounded-lg border border-amber-300 bg-white text-amber-900 text-[11px] font-medium hover:bg-amber-50"
+                            >
+                              Lihat Existing
+                            </Link>
+                          )}
+                          {item.retryPages && (
+                            <button
+                              type="button"
+                              onClick={() => handleForceSaveDuplicate(item.id)}
+                              className="px-2 py-0.5 rounded-lg bg-slate-900 text-white text-[11px] font-medium hover:bg-slate-800 cursor-pointer"
+                            >
+                              Tetap Simpan
+                            </button>
+                          )}
+                        </>
+                      )}
                       {typeof item.score === 'number' && (
                         <span className="font-mono font-bold text-slate-900 text-sm">
                           {item.score}
@@ -770,12 +1200,14 @@ export default function ExamWorkspacePage() {
                             ? 'bg-emerald-50 text-emerald-700'
                             : item.status === 'review'
                               ? 'bg-amber-50 text-amber-700'
-                              : item.status === 'error'
-                                ? 'bg-red-50 text-red-700'
-                                : 'bg-slate-100 text-slate-600'
+                              : item.status === 'duplicate'
+                                ? 'bg-amber-100 text-amber-900'
+                                : item.status === 'error'
+                                  ? 'bg-red-50 text-red-700'
+                                  : 'bg-slate-100 text-slate-600'
                         }`}
                       >
-                        {item.status}
+                        {item.status === 'duplicate' ? 'Duplikat Dicegah' : item.status}
                       </span>
                     </div>
                   </div>

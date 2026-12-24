@@ -65,6 +65,12 @@ export interface CalibrationSample {
   notes?: string;
 }
 
+export interface RosterStudent {
+  nim: string;
+  name: string;
+  group?: string; // e.g., "Kelas 1" | "Kelas 2"
+}
+
 export interface Exam {
   id: string;
   userId: string;
@@ -84,6 +90,7 @@ export interface Exam {
   gradingPolicyVersion: string;
   standardLocked: boolean;
   calibrationSamples: CalibrationSample[];
+  roster?: RosterStudent[];
   createdAt: string;
   updatedAt: string;
 }
@@ -166,9 +173,22 @@ export interface Submission {
   status: SubmissionStatus;
   aiConfidence: number; // 0-1
   needReviewReason?: string;
+  uploadedBy?: string;
+  lastEditedBy?: string;
   gradingResult?: GradingResult;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PresenceOperator {
+  operatorId: string;
+  operatorName: string;
+  userId: string;
+  examId: string;
+  submissionId?: string;
+  activity: 'rekap' | 'capture' | 'upload' | 'rubrik' | 'student';
+  studentName?: string;
+  lastSeenAt: number;
 }
 
 export interface AISettings {
