@@ -373,7 +373,7 @@ export default function QuickCapturePage() {
               Potret atau Upload Lembar Jawaban
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              Jika mahasiswa menjawab di 2+ halaman, potret Halaman 1 dulu lalu klik <strong>+ Tambah Halaman</strong> (atau pilih beberapa file sekaligus).
+              Jika Nama &amp; NIM ada di lembar soal: potret <strong>Hal 1 (Lembar Soal)</strong> dulu, lalu klik <strong>+ Potret Hal 2 (Jawaban)</strong> sebelum tekan Nilai &amp; Simpan.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full">
@@ -472,9 +472,11 @@ export default function QuickCapturePage() {
               ))}
 
               {/* Add another page via Camera */}
-              <label className="shrink-0 w-20 h-20 rounded-lg border-2 border-dashed border-slate-300 hover:border-slate-900 flex flex-col items-center justify-center gap-1 text-[10px] font-medium text-slate-600 cursor-pointer bg-slate-50/70">
+              <label className="shrink-0 w-24 h-20 rounded-lg border-2 border-dashed border-slate-300 hover:border-slate-900 flex flex-col items-center justify-center gap-1 text-[10px] font-medium text-slate-600 cursor-pointer bg-slate-50/70 text-center px-1">
                 <Plus className="w-4 h-4" />
-                <span>Potret Hal {pages.length + 1}</span>
+                <span>
+                  {pages.length === 1 ? 'Hal 2 (Jawaban)' : `Potret Hal ${pages.length + 1}`}
+                </span>
                 <input
                   type="file"
                   accept="image/*"

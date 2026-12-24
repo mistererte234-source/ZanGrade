@@ -92,6 +92,7 @@ export default function ExamWorkspacePage() {
   // Batch upload queue
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [multiPageMode, setMultiPageMode] = useState(false);
+  const [pagesPerStudent, setPagesPerStudent] = useState(2);
   const [studentHint, setStudentHint] = useState('');
   const [uploading, setUploading] = useState(false);
 
@@ -299,31 +300,41 @@ export default function ExamWorkspacePage() {
       return;
     }
 
-    // Batch mode: each file is 1 student
-    const items: QueueItem[] = files.map((f, i) => ({
+    // Batch mode: every N sequential files = 1 student (sorted by filename / capture order)
+    const sortedFiles = [...files].sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+    );
+    const groups: File[][] = [];
+    for (let i = 0; i < sortedFiles.length; i += pagesPerStudent) {
+      groups.push(sortedFiles.slice(i, i + pagesPerStudent));
+    }
+
+    const items: QueueItem[] = groups.map((g, i) => ({
       id: `q_${Date.now()}_${i}`,
-      filename: f.name,
+      filename:
+        g.length > 1 ? `${g.length} hal: ${g.map((f) => f.name).join(' + ')}` : g[0].name,
       status: 'waiting',
     }));
     setQueue((prev) => [...items, ...prev]);
 
-    for (let i = 0; i < files.length; i++) {
-      const f = files[i];
+    for (let i = 0; i < groups.length; i++) {
+      const group = groups[i];
       const qId = items[i].id;
       setQueue((prev) =>
         prev.map((q) => (q.id === qId ? { ...q, status: 'reading' } : q))
       );
 
       try {
-        const pre = await preprocessAnswerFile(f);
-        const singlePages: StagedPagePayload[] = [
-          {
+        const singlePages: StagedPagePayload[] = [];
+        for (const f of group) {
+          const pre = await preprocessAnswerFile(f);
+          singlePages.push({
             originalBase64: pre.originalBase64,
             enhancedBase64: pre.enhancedBase64,
             mimeType: pre.mimeType,
             filename: pre.filename,
-          },
-        ];
+          });
+        }
         setQueue((prev) =>
           prev.map((q) => (q.id === qId ? { ...q, status: 'scoring' } : q))
         );
@@ -1094,6 +1105,31 @@ export default function ExamWorkspacePage() {
                 Gabungkan semua file sebagai 1 mahasiswa (multi-halaman)
               </label>
             </div>
+
+            {!multiPageMode && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-2.5 text-xs">
+                <span className="font-medium text-slate-700">Halaman per mahasiswa:</span>
+                {[1, 2, 3, 4].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setPagesPerStudent(n)}
+                    className={`px-3 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                      pagesPerStudent === n
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {n}
+                  </button>
+                ))}
+                <span className="text-slate-500">
+                  {pagesPerStudent === 1
+                    ? 'Tiap foto = 1 mahasiswa.'
+                    : `Tiap ${pagesPerStudent} foto berurutan = 1 mahasiswa (mis. Hal 1 Lembar Soal berisi Nama/NIM + Hal 2 Jawaban). Pastikan urutan nama file sesuai urutan foto.`}
+                </span>
+              </div>
+            )}
 
             {multiPageMode && (
               <input

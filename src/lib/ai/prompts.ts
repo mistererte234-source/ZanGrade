@@ -93,8 +93,8 @@ ${activeRubrics
   .join('\n')}
 ${calibrationBlock}${rosterBlock}
 TUGAS ANDA (7-Stage Pipeline):
-1. Baca identitas mahasiswa (Nama, NIM) dari lembar jawaban beserta confidence (0-1).${exam.roster && exam.roster.length > 0 ? ' Jika cocok dengan daftar mahasiswa resmi di atas, gunakan ejaan Nama & NIM persis sesuai daftar resmi.' : ''}
-2. Pisahkan bagian materi pada lembar jawaban. Abaikan semua materi di luar scope.
+1. Baca identitas mahasiswa (Nama, NIM) dari SELURUH halaman yang dilampirkan (Catatan penting: mahasiswa sering menulis Nama & NIM di halaman 1 yang berupa **Lembar Soal / Cover**, sementara jawaban tulisan tangan ada di halaman 2 dst!). Sertakan confidence (0-1).${exam.roster && exam.roster.length > 0 ? ' Jika cocok dengan daftar mahasiswa resmi di atas, gunakan ejaan Nama & NIM persis sesuai daftar resmi.' : ''}
+2. Pisahkan bagian materi pada lembar jawaban. JANGAN menilai teks soal cetakan pada lembar soal sebagai jawaban mahasiswa — nilai HANYA jawaban yang ditulis mahasiswa. Abaikan semua materi di luar scope.
 3. Transkripsikan jawaban yang terlihat secara jujur (jangan mengarang jika buram).
 4. Cocokkan jawaban pada scope aktif dengan setiap komponen rubrik, sertakan kutipan evidence dari tulisan mahasiswa dan perkiraan koordinat kotak normalisasi (x, y, w, h antara 0-1) jika memungkinkan.
 5. Hitung raw_score (0-100) sebagai jumlah skor rubrik yang proporsional terhadap total bobot rubrik aktif.
