@@ -2,7 +2,7 @@ import ExcelJS from 'exceljs';
 import { NextResponse } from 'next/server';
 import { getSessionUserId } from '@/lib/auth';
 import { readDb } from '@/lib/db';
-import { buildRosterIndex, normalizeRosterName, normalizeRosterNim } from '@/lib/roster';
+import { normalizeRosterName, normalizeRosterNim } from '@/lib/roster';
 
 /**
  * PRD §24 — One-Click Excel Export:
@@ -64,7 +64,6 @@ export async function GET(
       const mk = normalizeRosterName(s.student.name);
       if (mk && !subIndex.byName.has(mk)) subIndex.byName.set(mk, s);
     }
-    void buildRosterIndex;
 
     const siakadWb = new ExcelJS.Workbook();
     siakadWb.creator = 'ZanGrade';

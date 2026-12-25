@@ -124,9 +124,6 @@ export async function POST(
       }
     }
 
-    const settings = db.settingsByUser[userId] || getDefaultAISettings();
-    const { provider } = resolveAIProvider(settings);
-
     const submissionId = `sub_${crypto.randomUUID().slice(0, 12)}`;
     const studentId = `stu_${crypto.randomUUID().slice(0, 10)}`;
     const savedPages: SubmissionPage[] = [];
@@ -136,10 +133,8 @@ export async function POST(
       const p = incomingPages[i];
       const ext = getExtFromMime(p.mimeType || 'image/jpeg');
       const origBuf = Buffer.from(p.originalBase64, 'base64');
-      const enhBuf = p.enhancedBase64
-        ? Buffer.from(p.enhancedBase64, 'base64')
-        : origBuf;
 
+      // Store only original file on disk (avoid duplicating 50% disk space with enhanced/)
       const origSaved = await savePrivateFile({
         examId: exam.id,
         studentId,
@@ -148,23 +143,14 @@ export async function POST(
         buffer: origBuf,
       });
 
-      const enhSaved = await savePrivateFile({
-        examId: exam.id,
-        studentId,
-        variant: 'enhanced',
-        filename: `page-${i + 1}${ext}`,
-        buffer: enhBuf,
-      });
-
       savedPages.push({
         id: `pg_${submissionId}_${i + 1}`,
         pageNumber: i + 1,
         originalUrl: origSaved.apiUrl,
-        enhancedUrl: enhSaved.apiUrl,
+        enhancedUrl: origSaved.apiUrl,
         mimeType: p.mimeType || 'image/jpeg',
       });
 
-      // PRD §14: send enhanced (and original if needed) to multimodal model
       aiImages.push({
         base64: p.enhancedBase64 || p.originalBase64,
         mimeType: p.mimeType || 'image/jpeg',
@@ -206,6 +192,9 @@ export async function POST(
 
       return NextResponse.json({ submission, saveOnly: true }, { status: 201 });
     }
+
+    const settings = db.settingsByUser[userId] || getDefaultAISettings();
+    const { provider } = resolveAIProvider(settings);
 
     // Run 7-stage AI grading pipeline
     const aiOutput = await provider.gradeSubmission({

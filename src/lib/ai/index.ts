@@ -1,5 +1,4 @@
 import type { AISettings } from '@/types/zangrade';
-import { MockGradingProvider } from './mock-provider';
 import { ClaudeProvider, GeminiProvider, OpenAIProvider } from './providers';
 import type { GradingAIProvider } from './types';
 
@@ -51,8 +50,7 @@ export function resolveAIProvider(settings: AISettings): {
     }
   }
 
-  return {
-    provider: new MockGradingProvider(),
-    fallbackUsed: settings.provider !== 'mock',
-  };
+  throw new Error(
+    `API key untuk provider "${settings.provider}" belum dikonfigurasi. Atur API key di Settings atau gunakan mode Save-Only.`
+  );
 }
